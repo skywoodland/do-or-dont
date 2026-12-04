@@ -1,4 +1,4 @@
-import { Game, Guard, TUNE, V } from "./game";
+import { Camera, Game, Guard, TUNE, V } from "./game";
 
 /** 화면 한 칸 크기와 맵을 그릴 위치 (CSS 픽셀) */
 export interface View {
@@ -23,6 +23,10 @@ export const COLORS = {
   ink: "#E9EDF5",
   stone: "#C9CED8",
   clock: "#6FB6FF",
+  doc: "#E8C468",
+  dog: "#B07A4A",
+  heavy: "#7C8798",
+  camera: "#8FA3BF",
 };
 
 const FONT = "Pretendard, system-ui, sans-serif";
@@ -61,6 +65,32 @@ function drawCone(ctx: CanvasRenderingContext2D, game: Game, g: Guard, X: (x: nu
   }
   ctx.closePath();
   ctx.fill();
+}
+
+function drawCameraCone(ctx: CanvasRenderingContext2D, game: Game, cam: Camera, X: (x: number) => number, Y: (y: number) => number) {
+  const n = 20;
+  ctx.beginPath();
+  ctx.moveTo(X(cam.pos.x), Y(cam.pos.y));
+  for (let i = 0; i <= n; i++) {
+    const a = cam.dir - TUNE.cameraHalf + (2 * TUNE.cameraHalf * i) / n;
+    const len = game.rayLen(cam.pos, a, TUNE.cameraRange);
+    ctx.lineTo(X(cam.pos.x + Math.cos(a) * len), Y(cam.pos.y + Math.sin(a) * len));
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawDoc(ctx: CanvasRenderingContext2D, x: number, y: number, s: number) {
+  ctx.fillStyle = COLORS.doc;
+  ctx.fillRect(x - s * 0.7, y - s, s * 1.4, s * 2);
+  ctx.strokeStyle = "#6B5320";
+  ctx.lineWidth = Math.max(1, s * 0.18);
+  ctx.beginPath();
+  for (const k of [-0.45, 0, 0.45]) {
+    ctx.moveTo(x - s * 0.4, y + k * s);
+    ctx.lineTo(x + s * 0.4, y + k * s);
+  }
+  ctx.stroke();
 }
 
 function drawClockIcon(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, text: string | null) {
@@ -117,7 +147,7 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
 
   // 출구
   {
-    const locked = game.targetAlive;
+    const locked = !game.exitOpen;
     const ex = X(game.exit.c);
     const ey = Y(game.exit.r);
     const pulse = 0.5 + 0.5 * Math.sin(o.now / 400);
@@ -138,6 +168,11 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
     if (g.state === "dead") continue;
     ctx.fillStyle = coneColor(g);
     drawCone(ctx, game, g, X, Y);
+  }
+
+  for (const cam of game.cameras) {
+    ctx.fillStyle = cam.cooldown > 0 ? "rgba(255,93,93,0.28)" : cam.suspicion > 0.01 ? "rgba(255,170,80,0.30)" : "rgba(143,163,191,0.18)";
+    drawCameraCone(ctx, game, cam, X, Y);
   }
 
   // 소리 고리
@@ -175,6 +210,26 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
       }
     }
 
+  // 카메라 몸체
+  for (const cam of game.cameras) {
+    const cx = X(cam.pos.x);
+    const cy = Y(cam.pos.y);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(cam.dir);
+    ctx.fillStyle = COLORS.camera;
+    ctx.fillRect(-T * 0.2, -T * 0.14, T * 0.36, T * 0.28);
+    ctx.fillStyle = "#0E121A";
+    ctx.fillRect(T * 0.12, -T * 0.08, T * 0.08, T * 0.16);
+    ctx.restore();
+    ctx.fillStyle = cam.cooldown > 0 ? COLORS.red : Math.sin(o.now / 300) > 0 ? COLORS.red : "#5A2A2A";
+    ctx.beginPath();
+    ctx.arc(cx, cy, T * 0.05, 0, Math.PI * 2);
+    ctx.fill();
+    if (cam.cooldown > 0) label(ctx, "!", cx, cy - T * 0.45, T * 0.2, COLORS.red);
+    else if (cam.suspicion > 0.01) label(ctx, "?", cx, cy - T * 0.45, T * 0.2, COLORS.guard);
+  }
+
   // 떨어진 돌멩이 자국
   ctx.fillStyle = "rgba(201,206,216,0.55)";
   for (const s of game.stones) {
@@ -197,6 +252,12 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
       ctx.beginPath();
       ctx.ellipse(ix, iy, T * 0.15, T * 0.11, 0.4, 0, Math.PI * 2);
       ctx.fill();
+    } else if (it.kind === "doc") {
+      ctx.fillStyle = `rgba(232,196,104,${0.15 + 0.15 * Math.sin(o.now / 250)})`;
+      ctx.beginPath();
+      ctx.arc(ix, iy, T * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+      drawDoc(ctx, ix, iy, T * 0.17);
     } else drawClockIcon(ctx, ix, iy, T * 0.17, null);
   }
 
@@ -276,7 +337,18 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
     if (g.state === "dead") continue;
     const gx = X(g.pos.x);
     const gy = Y(g.pos.y);
-    const color = g.isTarget ? COLORS.target : COLORS.guard;
+    const color = g.isTarget ? COLORS.target : g.kind === "dog" ? COLORS.dog : g.kind === "heavy" ? COLORS.heavy : COLORS.guard;
+    if (g.state === "spared") {
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(gx, gy, T * 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      label(ctx, "…", gx, gy - T * 0.6, T * 0.22, COLORS.ink);
+      if (g.name) nameTag(ctx, g.name, gx, gy + T * 0.62, T);
+      continue;
+    }
 
     if (game.killable(g)) {
       const pulse = 0.5 + 0.5 * Math.sin(o.now / 140);
@@ -302,15 +374,36 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
     ctx.fillStyle = color;
     ctx.strokeStyle = "#0E121A";
     ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, T * 0.3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = "#0E121A";
-    ctx.fillRect(T * 0.12, -T * 0.11, T * 0.2, T * 0.22);
+    if (g.kind === "dog") {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, T * 0.3, T * 0.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(T * 0.24, -T * 0.13, T * 0.08, 0, Math.PI * 2);
+      ctx.arc(T * 0.24, T * 0.13, T * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#0E121A";
+      ctx.beginPath();
+      ctx.arc(T * 0.3, 0, T * 0.05, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.arc(0, 0, T * (g.kind === "heavy" ? 0.34 : 0.3), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#0E121A";
+      ctx.fillRect(T * 0.12, -T * 0.11, T * 0.2, T * 0.22);
+      if (g.kind === "heavy") {
+        // 앞쪽 방패
+        ctx.fillStyle = "#C9CED8";
+        ctx.fillRect(T * 0.3, -T * 0.3, T * 0.1, T * 0.6);
+      }
+    }
     ctx.restore();
 
     if (g.isTarget) crown(ctx, gx, gy - T * 0.42, T * 0.16);
+    if (g.name) nameTag(ctx, g.name, gx, gy + T * 0.62, T);
 
     // 머리 위 표시
     const iy = gy - T * (g.isTarget ? 0.95 : 0.7);
@@ -425,7 +518,7 @@ export function renderMap(ctx: CanvasRenderingContext2D, game: Game, w: number, 
     }
 
   // 출구
-  const locked = game.targetAlive;
+  const locked = !game.exitOpen;
   ctx.fillStyle = locked ? "rgba(140,150,170,0.5)" : COLORS.player;
   ctx.fillRect(X(game.exit.c) + 1, Y(game.exit.r) + 1, T - 2, T - 2);
 
@@ -436,6 +529,12 @@ export function renderMap(ctx: CanvasRenderingContext2D, game: Game, w: number, 
     drawCone(ctx, game, g, X, Y);
   }
 
+  for (const cam of game.cameras) {
+    ctx.fillStyle = cam.cooldown > 0 ? "rgba(255,93,93,0.25)" : "rgba(143,163,191,0.16)";
+    drawCameraCone(ctx, game, cam, X, Y);
+    ctx.fillStyle = COLORS.camera;
+    ctx.fillRect(X(cam.wall.c) + T * 0.2, Y(cam.wall.r) + T * 0.2, T * 0.6, T * 0.6);
+  }
   for (const it of game.pickups) {
     if (it.taken) continue;
     if (it.kind === "stone") {
@@ -443,7 +542,8 @@ export function renderMap(ctx: CanvasRenderingContext2D, game: Game, w: number, 
       ctx.beginPath();
       ctx.arc(X(it.pos.x), Y(it.pos.y), T * 0.28, 0, Math.PI * 2);
       ctx.fill();
-    } else drawClockIcon(ctx, X(it.pos.x), Y(it.pos.y), T * 0.34, null);
+    } else if (it.kind === "doc") drawDoc(ctx, X(it.pos.x), Y(it.pos.y), Math.max(3, T * 0.4));
+    else drawClockIcon(ctx, X(it.pos.x), Y(it.pos.y), T * 0.34, null);
   }
   for (const c of game.clocks) drawClockIcon(ctx, X(c.pos.x), Y(c.pos.y), T * 0.4, null);
 
@@ -466,7 +566,12 @@ export function renderMap(ctx: CanvasRenderingContext2D, game: Game, w: number, 
     const gx = X(g.pos.x);
     const gy = Y(g.pos.y);
     const hot = g.state === "alert" || g.urgent;
-    if (g.isTarget) {
+    if (g.state === "spared") {
+      ctx.fillStyle = "rgba(183,140,255,0.45)";
+      ctx.beginPath();
+      ctx.arc(gx, gy, T * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (g.isTarget) {
       ctx.fillStyle = COLORS.target;
       ctx.beginPath();
       ctx.arc(gx, gy, T * 0.42, 0, Math.PI * 2);
@@ -477,7 +582,7 @@ export function renderMap(ctx: CanvasRenderingContext2D, game: Game, w: number, 
       ctx.save();
       ctx.translate(gx, gy);
       ctx.rotate(g.dir);
-      ctx.fillStyle = hot ? COLORS.red : COLORS.guard;
+      ctx.fillStyle = hot ? COLORS.red : g.kind === "dog" ? COLORS.dog : g.kind === "heavy" ? COLORS.heavy : COLORS.guard;
       ctx.beginPath();
       ctx.moveTo(T * 0.45, 0);
       ctx.lineTo(-T * 0.3, -T * 0.32);
@@ -501,6 +606,18 @@ export function renderMap(ctx: CanvasRenderingContext2D, game: Game, w: number, 
   ctx.beginPath();
   ctx.arc(px, py, T * 0.38, 0, Math.PI * 2);
   ctx.fill();
+}
+
+function nameTag(ctx: CanvasRenderingContext2D, name: string, x: number, y: number, T: number) {
+  ctx.font = `700 ${Math.max(10, Math.round(T * 0.26))}px ${FONT}`;
+  const w = ctx.measureText(name).width + 10;
+  const h = Math.max(14, T * 0.36);
+  ctx.fillStyle = "rgba(14,18,26,0.85)";
+  ctx.fillRect(x - w / 2, y - h / 2, w, h);
+  ctx.fillStyle = COLORS.ink;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(name, x, y + 1);
 }
 
 function crown(ctx: CanvasRenderingContext2D, x: number, baseY: number, s: number) {

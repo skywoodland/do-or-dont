@@ -15,7 +15,12 @@ export type TipKey =
   | "body"
   | "map"
   | "stone"
-  | "clock";
+  | "clock"
+  | "choice"
+  | "item"
+  | "camera"
+  | "dog"
+  | "heavy";
 
 export interface Tip {
   title: string;
@@ -145,6 +150,41 @@ export const TIPS: Record<TipKey, Tip> = {
     lines: ["아래 [시계]를 누르면 내 자리에 놓여요.", "5초 뒤 2초 동안 크게 울려서 경비와 대상을 불러요.", "놓고 반대쪽으로 움직이면 길이 열려요. 바닥의 시계를 밟으면 주워요."],
     svg: frame(
       `<g transform="translate(70 62)"><circle r="20" fill="${C.clock}"/><circle r="14" fill="#0E121A"/><text y="6" text-anchor="middle" fill="${C.clock}" font-size="16" font-weight="900" font-family="sans-serif">5</text></g><circle cx="70" cy="62" r="40" fill="none" stroke="${C.clock}" stroke-opacity=".4" stroke-width="2"/>${guard(150, 50, 180)}${guard(190, 80, 200)}${player(200, 22)}`,
+    ),
+  },
+  choice: {
+    title: "할래, 말래",
+    lines: ["이름 있는 인물 옆에 가면 시간이 멈추고 [처치할래] [말래]를 골라요.", "말래를 고르면 그 사람은 두고 임무를 이어 가요. 어느 쪽도 정답은 없어요.", "고른 것은 이야기의 끝을 바꿔요."],
+    svg: frame(
+      `${guard(70, 60, 0, C.target)}${player(40, 60)}<rect x="120" y="28" width="96" height="28" rx="14" fill="${C.red}"/><text x="168" y="47" text-anchor="middle" fill="#0E121A" font-size="14" font-weight="800" font-family="sans-serif">처치할래</text><rect x="120" y="66" width="96" height="28" rx="14" fill="#2A3242"/><text x="168" y="85" text-anchor="middle" fill="${C.ink}" font-size="14" font-weight="800" font-family="sans-serif">말래</text>`,
+    ),
+  },
+  item: {
+    title: "금빛 서류가 목표 물건이에요",
+    lines: ["반짝이는 금빛 서류를 밟으면 주워요.", "목표 물건을 모두 주워야 출구가 열려요.", "[지도]에서도 위치를 볼 수 있어요."],
+    svg: frame(
+      `<g transform="translate(120 60)"><rect x="-18" y="-24" width="36" height="48" rx="4" fill="#E8C468"/><path d="M-10 -10 H10 M-10 0 H10 M-10 10 H4" stroke="#6B5320" stroke-width="3" stroke-linecap="round"/></g>${player(60, 60)}`,
+    ),
+  },
+  camera: {
+    title: "감시 카메라",
+    lines: ["벽의 카메라는 좌우로 돌며 봐요. 처치할 수 없어요.", "카메라에 '!'가 뜨면 근처 경비들이 그 자리로 달려와요.", "카메라가 반대쪽을 볼 때 지나가세요."],
+    svg: frame(
+      `<rect x="20" y="20" width="200" height="16" fill="${C.wall}"/><g transform="translate(120 36)"><rect x="-10" y="-6" width="20" height="14" rx="3" fill="#8FA3BF"/><circle cx="0" cy="8" r="4" fill="${C.red}"/></g><path d="M120 44 L80 110 L160 110 Z" fill="${C.cone}"/>${player(200, 90)}`,
+    ),
+  },
+  dog: {
+    title: "경비견",
+    lines: ["경비견은 빠르고, 가까이 가면 등 뒤에서도 냄새로 알아채요.", "처치할 수 없어요. 소리로 멀리 보내거나 피해 가세요.", "개는 소리를 경비보다 멀리서 들어요."],
+    svg: frame(
+      `<circle cx="100" cy="64" r="36" fill="none" stroke="${C.guard}" stroke-opacity=".5" stroke-width="2" stroke-dasharray="4 5"/><g transform="translate(100 64)"><ellipse rx="13" ry="10" fill="#B07A4A" stroke="#0E121A" stroke-width="2"/><circle cx="-8" cy="-9" r="4" fill="#B07A4A"/><circle cx="8" cy="-9" r="4" fill="#B07A4A"/></g>${player(160, 64)}`,
+    ),
+  },
+  heavy: {
+    title: "중무장 경비",
+    lines: ["방패를 든 중무장 경비는 느리지만, 옆에서는 처치되지 않아요.", "바로 등 뒤로 다가가야 빨간 고리가 떠요.", "소리로 돌려세운 뒤 뒤로 가는 것도 방법이에요."],
+    svg: frame(
+      `${cone(130, 60, 0, 80)}<g transform="translate(130 60)"><circle r="13" fill="#7C8798" stroke="#0E121A" stroke-width="2"/><rect x="9" y="-12" width="6" height="24" rx="2" fill="#C9CED8"/></g><circle cx="130" cy="60" r="22" fill="none" stroke="${C.red}" stroke-width="3" stroke-dasharray="5 5"/>${player(100, 60)}<path d="M100 92 l-10 10 M100 28 l-10 -10" stroke="${C.ink}" stroke-opacity=".3" stroke-width="2"/>`,
     ),
   },
 };

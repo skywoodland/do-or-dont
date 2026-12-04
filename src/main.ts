@@ -1,5 +1,7 @@
 import "./style.css";
-import { Game, V } from "./game";
+import { Game, Guard, V } from "./game";
+import { ENDINGS, EndingId, PLAYSTYLE_LINE, endingFor, loadStory, playstyle, reactionLine, saveStory, visibleLines } from "./story";
+import type { StoryLine } from "./types";
 import { LEVELS } from "./levels";
 import { cameraView, render, renderMap, tileSizeFor, View } from "./render";
 import { TIPS, TipKey, markSeen, seenTips } from "./tips";
@@ -75,7 +77,7 @@ function showTitle() {
     if (i === 0 || LEVELS[i - 1].chapter !== lv.chapter) {
       const h = document.createElement("li");
       h.className = "chapter";
-      h.textContent = lv.chapter === 1 ? "1장 · 첫 일" : "2장 · 회색 우산";
+      h.textContent = CHAPTER_NAMES[lv.chapter];
       list.appendChild(h);
     }
     const li = document.createElement("li");
@@ -89,7 +91,28 @@ function showTitle() {
     li.querySelector("button")!.addEventListener("click", () => startLevel(i));
     list.appendChild(li);
   });
+
+  // 결말 목록
+  const st = loadStory();
+  const ids: EndingId[] = ["A", "B", "C"];
+  const h = document.createElement("li");
+  h.className = "chapter";
+  h.textContent = `결말 · ${st.endings.length}/3`;
+  list.appendChild(h);
+  for (const id of ids) {
+    const e = ENDINGS[id];
+    const seen = st.endings.includes(id);
+    const li = document.createElement("li");
+    li.innerHTML = `<button ${seen ? "" : "disabled"} class="ending">
+      <span class="n">${id}</span>
+      <span class="t"><b>${seen ? e.title : "???"}</b><small>${seen ? "다시 보기" : st.endings.length ? e.hint : "이야기를 끝까지 가면 열려요"}</small></span>
+    </button>`;
+    if (seen) li.querySelector("button")!.addEventListener("click", () => showEnding(id, false));
+    list.appendChild(li);
+  }
 }
+
+const CHAPTER_NAMES: Record<number, string> = { 1: "1장 · 첫 일", 2: "2장 · 회색 우산", 3: "3장 · 장부의 주인" };
 
 $("btn-howto").addEventListener("click", () => openTips(["move", "time", "vision", "wait", "kill", "map"], () => {}, "게임 방법"));
 
@@ -98,7 +121,7 @@ $("btn-howto").addEventListener("click", () => openTips(["move", "time", "vision
 function startLevel(i: number, quick = false) {
   levelIndex = i;
   const lv = LEVELS[i];
-  game = new Game(lv);
+  game = new Game(lv, loadStory().choices);
   holding = false;
   waitHeld = false;
   flowingShown = null;
@@ -131,11 +154,13 @@ function startLevel(i: number, quick = false) {
 
 function updateObjective() {
   if (!game) return;
-  const total = game.targetTotal;
-  $("objective").textContent = total
-    ? game.targetsLeft
-      ? `대상 ${game.targetsLeft}/${total}명 남음 · 처치 후 출구로`
-      : "출구가 열렸어요 · 출구로"
+  const parts: string[] = [];
+  if (game.targetTotal) parts.push(`대상 ${game.targetTotal - game.targetsLeft}/${game.targetTotal}`);
+  if (game.docsTotal) parts.push(`${game.level.itemName ?? "목표 물건"} ${game.docsTotal - game.docsLeft}/${game.docsTotal}`);
+  $("objective").textContent = parts.length
+    ? game.exitOpen
+      ? "출구가 열렸어요 · 출구로"
+      : `${parts.join(" · ")} → 출구`
     : "들키지 않고 출구로";
 }
 
@@ -218,7 +243,7 @@ $("btn-restart").addEventListener("click", () => startLevel(levelIndex, true));
 $("btn-help").addEventListener("click", () => {
   if (!game) return;
   const seen = seenTips();
-  const order: TipKey[] = ["move", "time", "vision", "wait", "map", "suspect", "alert", "kill", "run", "stone", "clock", "target", "body"];
+  const order: TipKey[] = ["move", "time", "vision", "wait", "map", "suspect", "alert", "kill", "run", "stone", "clock", "target", "choice", "item", "body", "camera", "dog", "heavy"];
   const keys = order.filter((k) => seen.has(k) || game!.level.tips.includes(k));
   stopInput();
   openTips(keys, () => {}, "도움말");
@@ -237,19 +262,71 @@ function closeModal() {
   modalOpen = false;
 }
 
-function openBrief(i: number, done: () => void) {
-  const lv = LEVELS[i];
-  let html = `<span class="pill">임무 ${String(i + 1).padStart(2, "0")}</span><h2>${lv.title}</h2><div class="chat">`;
+function chatHtml(lines: StoryLine[], animate: boolean): string {
+  let html = `<div class="chat">`;
   let prev = "";
-  lv.story.forEach((m, k) => {
-    const delay = `style="animation-delay:${k * 0.35}s"`;
+  lines.forEach((m, k) => {
+    const delay = animate ? `style="animation-delay:${k * 0.35}s"` : `style="animation:none"`;
     if (m.who !== "나" && prev !== m.who) html += `<div class="who" ${delay}>${m.who}</div>`;
     html += `<div class="msg ${m.who === "나" ? "me" : "them"}" ${delay}>${m.text}</div>`;
     prev = m.who;
   });
-  html += `</div><div class="btns"><button class="btn primary" id="go">임무 시작</button></div>`;
+  return html + "</div>";
+}
+
+function openBrief(i: number, done: () => void) {
+  const lv = LEVELS[i];
+  const st = loadStory();
+  const react = reactionLine(st, lv, LEVELS[i - 1]);
+  const lines = [...(react ? [react] : []), ...visibleLines(lv.story, st)];
+  const seen = st.seenBriefs.includes(lv.id);
+  if (!seen) {
+    st.seenBriefs.push(lv.id);
+    saveStory(st);
+  }
+  const html = `<span class="pill">${CHAPTER_NAMES[lv.chapter].split(" · ")[0]} · 임무 ${String(i + 1).padStart(2, "0")}${seen ? " · 다시 보는 대화" : ""}</span><h2>${lv.title}</h2>${chatHtml(lines, !seen)}<div class="btns"><button class="btn primary" id="go">임무 시작</button></div>`;
   openModal(html);
   $("go").addEventListener("click", done);
+}
+
+/** [처치할래 / 말래] */
+function openChoice(g: Guard) {
+  if (!game) return;
+  const name = g.name ?? "대상";
+  const lines: StoryLine[] = [];
+  if (g.plea) lines.push({ who: (["은방울", "먹구름", "수금원"].includes(name) ? name : "부엉") as StoryLine["who"], text: g.plea });
+  openModal(`
+    <span class="pill" style="background:#2a1830;color:var(--violet)">할래, 말래</span>
+    <h2>${name}</h2>
+    ${lines.length ? chatHtml(lines, true) : ""}
+    <div class="btns">
+      <button class="btn kill" id="c-kill">처치할래</button>
+      <button class="btn" id="c-spare">말래</button>
+    </div>
+    <p class="choice-note">고른 것은 이야기의 끝을 바꿔요. 이 임무를 다시 하면 다시 고를 수 있어요.</p>`);
+  const pick = (v: "kill" | "spare") => {
+    closeModal();
+    game?.resolveChoice(g, v);
+    updateObjective();
+    if (v === "spare") toast(`${name}은 그대로 두고 가요`);
+  };
+  $("c-kill").addEventListener("click", () => pick("kill"));
+  $("c-spare").addEventListener("click", () => pick("spare"));
+}
+
+function showEnding(id: EndingId, fresh: boolean) {
+  const st = loadStory();
+  const e = ENDINGS[id];
+  const style = playstyle(st, LEVELS);
+  openModal(`
+    <span class="pill">결말 ${id}${fresh ? "" : " · 다시 보기"}</span>
+    <h2>${e.title}</h2>
+    <ul class="scene">${e.scene.map((l) => `<li>${l}</li>`).join("")}</ul>
+    ${chatHtml(e.lines, true)}
+    <p class="epilogue">${PLAYSTYLE_LINE[style]}</p>
+    ${fresh ? `<p class="choice-note">결말 ${st.endings.length}/3 · 다른 선택을 하면 다른 결말이 열려요. 목록에서 선택 임무부터 다시 할 수 있어요.</p>` : ""}
+    <div class="btns"><button class="btn primary" id="e-done">${fresh ? "처음 화면으로" : "닫기"}</button></div>`);
+  $("e-done").addEventListener("click", () => (fresh ? showTitle() : (closeModal(), showTitle())));
 }
 
 function openTips(keys: TipKey[], done: () => void, pill = "새로운 것") {
@@ -308,18 +385,30 @@ function showResult() {
   prog.unlocked = Math.max(prog.unlocked, Math.min(LEVELS.length, levelIndex + 2));
   saveProgress(prog);
   const hasNext = levelIndex + 1 < LEVELS.length;
+  // 이야기 기록: 선택 · 처치 수 · 지난 임무 결과
+  const st = loadStory();
+  Object.assign(st.choices, game.choices);
+  st.guardKills[lv.id] = s.guardKills;
+  st.last = { levelId: lv.id, kills: s.guardKills, alerts: s.alerts };
+  let ending: EndingId | null = null;
+  if (!hasNext) {
+    ending = endingFor(st.choices);
+    if (!st.endings.includes(ending)) st.endings.push(ending);
+  }
+  saveStory(st);
+  const after = visibleLines(lv.after, st);
   openModal(`
     <span class="pill">임무 ${String(levelIndex + 1).padStart(2, "0")} 완료</span>
     <h2>${lv.title}</h2>
     <div class="result-stars">${[0, 1, 2].map((k) => `<span class="${k < stars ? "on" : ""}">★</span>`).join("")}</div>
     <ul class="checks">${checks.map((c) => `<li class="${c.ok ? "ok" : ""}"><span>${c.ok ? "✓" : "·"} ${c.label}</span><span>${c.note}</span></li>`).join("")}</ul>
+    ${after.length ? chatHtml(after, true) : ""}
     <div class="btns">
       <button class="btn" id="r-again">다시 하기</button>
-      <button class="btn primary" id="r-next">${hasNext ? "다음 임무" : "목록으로"}</button>
-    </div>
-    ${hasNext ? "" : `<p style="color:var(--sub);font-size:14px;text-align:center;margin-top:14px">시험판 임무는 여기까지예요.</p>`}`);
+      <button class="btn primary" id="r-next">${hasNext ? "다음 임무" : "결말 보기"}</button>
+    </div>`);
   $("r-again").addEventListener("click", () => startLevel(levelIndex, true));
-  $("r-next").addEventListener("click", () => (hasNext ? startLevel(levelIndex + 1) : showTitle()));
+  $("r-next").addEventListener("click", () => (hasNext ? startLevel(levelIndex + 1) : ending && showEnding(ending, true)));
 }
 
 function showFail() {
@@ -472,6 +561,8 @@ function frame(now: number) {
         }
       }
       handleEvents();
+      const cand = !modalOpen && game.status === "play" ? game.choiceCandidate() : null;
+      if (cand) openChoice(cand);
       if (!modalOpen && game.status === "play" && game.anyKillable()) tipOnce("kill");
     }
     if (flowing !== flowingShown) {
@@ -505,6 +596,13 @@ function handleEvents() {
   if (evs.has("won")) return showResult();
   if (evs.has("targetDown") || evs.has("kill")) updateObjective();
   if (evs.has("targetDown")) toast(game.targetsLeft ? `대상 처치. ${game.targetsLeft}명 남았어요` : "대상을 모두 처치했어요. 출구가 열렸어요");
+  if (evs.has("pickupDoc")) {
+    updateObjective();
+    toast(game.exitOpen ? "다 챙겼어요. 출구가 열렸어요" : `${game.level.itemName ?? "목표 물건"} 확보`);
+  }
+  if (evs.has("cameraAlarm")) {
+    if (!tipOnce("camera")) toast("카메라에 찍혔어요! 경비가 몰려와요");
+  }
   if (evs.has("pickupStone")) toast("돌멩이를 주웠어요");
   if (evs.has("pickupClock")) toast("알람 시계를 주웠어요");
   if (evs.has("pickupStone") && tipOnce("stone")) return;

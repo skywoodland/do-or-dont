@@ -1,55 +1,11 @@
-import type { TipKey } from "./tips";
-
-/**
- * 맵 기호
- *  #  벽 (지나갈 수 없고 시야도 막아요)
- *  x  상자 (벽과 같아요)
- *  .  바닥
- *  S  시작 위치
- *  E  출구
- *  o  돌멩이 (밟으면 주워요)
- *  a  알람 시계 (밟으면 주워요)
- *
- * 각도는 도(degree): 0 오른쪽 · 90 아래 · 180 왼쪽 · 270 위
- */
-export interface GuardDef {
-  /** 순찰 지점 [열, 행]. 한 곳이면 그 자리에 서 있어요 */
-  route: [number, number][];
-  /** 지점마다 머무는 시간(초) */
-  waits?: number[];
-  /** 지점에서 머무는 동안 차례로 바라보는 방향 */
-  looks?: number[][];
-  /** 한 방향을 바라보는 시간(초) */
-  lookEach?: number;
-  /** 몇 번째 지점에서 시작할지 */
-  startAt?: number;
-  /** 이번 임무의 대상 */
-  target?: boolean;
-}
-
-export interface StoryLine {
-  who: "부엉" | "나";
-  text: string;
-}
-
-export interface LevelDef {
-  id: string;
-  chapter: 1 | 2;
-  title: string;
-  subtitle: string;
-  objective: "exit" | "target";
-  map: string[];
-  guards: GuardDef[];
-  /** 이 임무에서 처음 보여 줄 도움말 */
-  tips: TipKey[];
-  /** 달리기 버튼을 보여 줄지 */
-  run?: boolean;
-  /** 처음 가진 아이템 */
-  items?: { stone?: number; clock?: number };
-  /** 경비 속도 배율 (뒤로 갈수록 빠르게) */
-  guardSpeed?: number;
-  story: StoryLine[];
-}
+import type { LevelDef } from "./types";
+export type { LevelDef, GuardDef, StoryLine, CameraDef, ChoiceKey, ChoiceValue, Cond } from "./types";
+import { M21 } from "./missions/m21-market";
+import { M23 } from "./missions/m23-pawnshop";
+import { M31 } from "./missions/m31-docks";
+import { M32 } from "./missions/m32-factory";
+import { M33 } from "./missions/m33-manor";
+import { M34 } from "./missions/m34-lighthouse";
 
 export const LEVELS: LevelDef[] = [
   {
@@ -57,7 +13,6 @@ export const LEVELS: LevelDef[] = [
     chapter: 1,
     title: "첫 밤",
     subtitle: "움직일 때만 흐르는 시간",
-    objective: "exit",
     map: [
       "###########",
       "#....E....#",
@@ -78,10 +33,15 @@ export const LEVELS: LevelDef[] = [
     ],
     tips: ["move", "time", "vision", "wait"],
     story: [
-      { who: "부엉", text: "오늘이 첫 일이지? 긴장 풀어." },
-      { who: "부엉", text: "우리 일은 늘 하나야. 할래, 말래. 정하는 건 너고." },
-      { who: "나", text: "오늘은 뭘 하면 돼?" },
-      { who: "부엉", text: "아무도 건드리지 말고 맨 위 출구까지만 와 봐. 네가 멈추면 세상도 멈춘다는 걸 잊지 마." },
+      { who: "부엉", text: "첫 밤이지? 긴장 풀어." },
+      { who: "나", text: "누구야." },
+      { who: "부엉", text: "부엉. 한씨 우산 수리점을 기억하는 사람." },
+      { who: "부엉", text: "우리 일은 늘 하나야. 할래, 말래." },
+      { who: "나", text: "할래." },
+      { who: "부엉", text: "오늘은 출구까지만. 네가 멈추면 세상도 멈춰." },
+      { who: "부엉", text: "…오연이라면 이렇게 말했겠지.", afterEnding: true },
+    ],
+    after: [{ who: "부엉", text: "셈이 맞네. 잘했어." }
     ],
   },
   {
@@ -89,7 +49,6 @@ export const LEVELS: LevelDef[] = [
     chapter: 1,
     title: "등 뒤",
     subtitle: "피할 수 없다면 뒤로",
-    objective: "exit",
     map: [
       "###########",
       "#....E....#",
@@ -114,11 +73,13 @@ export const LEVELS: LevelDef[] = [
     ],
     tips: ["kill", "map"],
     story: [
-      { who: "부엉", text: "좋았어. 이번 복도는 길이 하나뿐이야." },
-      { who: "부엉", text: "경비 한 명이 위아래로 오가며 막고 있지." },
-      { who: "나", text: "돌아갈 길은?" },
-      { who: "부엉", text: "없어. 경비가 내려오면 구석 상자 뒤에 숨어." },
-      { who: "부엉", text: "그리고 그가 돌아서 올라갈 때… 등 뒤로 가." },
+      { who: "부엉", text: "이번 통로는 길이 하나야." },
+      { who: "부엉", text: "경비 하나. 아래로 7걸음, 거기서 2초 반 서 있다가 돌아서." },
+      { who: "나", text: "그걸 어떻게 알아." },
+      { who: "부엉", text: "셈하는 게 내 일이야. 내려오면 구석 상자 뒤에 숨어." },
+      { who: "부엉", text: "돌아서 올라갈 때… 등 뒤로 가." },
+    ],
+    after: [{ who: "부엉", text: "처음은 다 그래. 손 떨리는 거." }
     ],
   },
   {
@@ -126,7 +87,6 @@ export const LEVELS: LevelDef[] = [
     chapter: 1,
     title: "발소리",
     subtitle: "소리가 문을 열어 줄 때",
-    objective: "exit",
     run: true,
     items: { stone: 2 },
     map: [
@@ -147,10 +107,12 @@ export const LEVELS: LevelDef[] = [
     guards: [{ route: [[5, 3]], looks: [[90]] }],
     tips: ["run", "stone"],
     story: [
-      { who: "부엉", text: "출구 앞 문에 경비가 꿈쩍도 안 하고 서 있네." },
+      { who: "부엉", text: "빨래방 위층. 문 앞 경비가 꿈쩍도 안 해." },
       { who: "나", text: "옆으로 붙을 틈도 없어." },
-      { who: "부엉", text: "그럼 부르자. 가끔은 발소리가 문을 열어 줘." },
-      { who: "부엉", text: "돌멩이도 두 개 챙겨 가. 소리는 네가 없는 곳에서 나는 게 제일 좋거든." },
+      { who: "부엉", text: "그럼 부르자. 소리는 네가 없는 곳에서." },
+      { who: "부엉", text: "돌멩이 둘 챙겨 가. 아끼진 마." },
+    ],
+    after: [{ who: "부엉", text: "봐. 사람은 소리를 따라가." }
     ],
   },
   {
@@ -158,11 +120,10 @@ export const LEVELS: LevelDef[] = [
     chapter: 1,
     title: "회색 장부",
     subtitle: "할래, 말래",
-    objective: "target",
     map: [
       "#############",
       "#...........#",
-      "#...........#",
+      "#.k.........#",
       "#...........#",
       "###.#####.###",
       "#...#...#...#",
@@ -176,30 +137,44 @@ export const LEVELS: LevelDef[] = [
       "#############",
     ],
     guards: [
-      { route: [[6, 2]], looks: [[90, 45, 135]], lookEach: 1.6, target: true },
+      {
+        route: [[6, 2]],
+        looks: [[90, 45, 135]],
+        lookEach: 1.6,
+        target: true,
+        choice: "collector",
+        name: "수금원",
+        plea: "나도 시켜서 하는 거야. 장부 한 장 가지고 가… 난 못 본 걸로 할게.",
+      },
       { route: [[1, 1], [11, 1]], waits: [1.5, 1.5], looks: [[0], [180]] },
       { route: [[11, 7], [1, 7]], waits: [1, 1], looks: [[180], [0]] },
       { route: [[6, 5], [6, 10]], waits: [1.5, 2], looks: [[270], [180, 90]] },
     ],
     run: true,
     items: { stone: 1, clock: 1 },
-    tips: ["target", "body", "clock"],
+    itemName: "장부 한 장",
+    tips: ["target", "choice", "item", "body", "clock"],
     story: [
-      { who: "부엉", text: "이제 진짜 일이야. '회색 장부'를 쥔 남자가 맨 위층에 있어." },
-      { who: "부엉", text: "그가 사라져야 장부가 멈춰. 그 전엔 출구도 안 열려." },
+      { who: "부엉", text: "이제 진짜 일이야. 수금원 사무실 2층." },
+      { who: "부엉", text: "책상 위에 장부 한 장. 그건 꼭 가져와." },
+      { who: "부엉", text: "수금원은… 네가 정해. 보라색 왕관." },
       { who: "나", text: "경비는?" },
-      { who: "부엉", text: "셋. 쓰러진 사람이 눈에 띄면 다들 눈이 밝아질 거야." },
-      { who: "부엉", text: "알람 시계 하나 줄게. 놓고 5초면 울려. 할래, 말래?" },
+      { who: "부엉", text: "셋. 쓰러진 사람이 보이면 다들 눈이 밝아져. 시계 하나 줄게." },
+      { who: "부엉", text: "할래, 말래?" },
+    ],
+    after: [
+      { who: "부엉", text: "끝줄 봤어? '셈이 맞다.' …오래된 버릇이지." },
+      { who: "부엉", text: "누가 쓴 건지도 모르겠네.", afterEnding: true },
     ],
   },
 
   // ───────────── 2장 · 회색 우산 ─────────────
+  M21,
   {
     id: "warehouse-row",
     chapter: 2,
     title: "창고 거리",
     subtitle: "두 장부 관리인",
-    objective: "target",
     run: true,
     guardSpeed: 1.1,
     items: { stone: 1 },
@@ -229,9 +204,13 @@ export const LEVELS: LevelDef[] = [
       "#E.......S.............#",
       "########################",
     ],
+    cameras: [
+      { at: [12, 11], sweep: [40, 140], period: 7 },
+      { at: [0, 19], sweep: [-35, 35], period: 6 },
+    ],
     guards: [
-      { route: [[11, 3]], looks: [[90, 0, 180]], lookEach: 1.5, target: true },
-      { route: [[4, 14]], looks: [[0, 90, 270]], lookEach: 1.8, target: true },
+      { route: [[11, 3]], looks: [[90, 0, 180]], lookEach: 1.5, target: true, name: "관리인" },
+      { route: [[4, 14]], looks: [[0, 90, 270]], lookEach: 1.8, target: true, name: "관리인" },
       { route: [[1, 1], [6, 1], [6, 6], [1, 6]], waits: [0.8, 0.8, 0.8, 0.8] },
       { route: [[16, 2], [22, 2], [22, 6], [16, 6]], waits: [0.8, 1.2, 0.8, 1.2] },
       { route: [[1, 8], [22, 8]], waits: [1.2, 1.2], looks: [[0], [180]] },
@@ -243,18 +222,21 @@ export const LEVELS: LevelDef[] = [
     ],
     tips: [],
     story: [
-      { who: "부엉", text: "여기부터는 진짜 회색 우산 구역이야." },
-      { who: "부엉", text: "장부 관리인이 둘. 위층 사무실 하나, 가운데 창고 왼쪽 방에 하나." },
-      { who: "나", text: "경비는?" },
-      { who: "부엉", text: "많아. 길도 넓고. 막히면 [지도]부터 봐. 바닥에 떨어진 것도 챙기고." },
+      { who: "부엉", text: "항구 창고 줄. 장부 관리인이 둘 있어." },
+      { who: "부엉", text: "위층 사무실 하나, 가운데 창고 왼쪽 방에 하나." },
+      { who: "나", text: "둘 다?" },
+      { who: "부엉", text: "둘 다. 장부를 손으로 베끼는 사람들이야. 셈이 맞아야지." },
+      { who: "부엉", text: "카메라도 있어. 돌 때를 봐." },
+    ],
+    after: [{ who: "부엉", text: "그 사람… 아니다. 잘했어." }
     ],
   },
+  M23,
   {
     id: "umbrella-hq",
     chapter: 2,
     title: "회색 우산 본사",
     subtitle: "세 개의 열쇠",
-    objective: "target",
     run: true,
     guardSpeed: 1.18,
     items: { stone: 2, clock: 1 },
@@ -286,10 +268,14 @@ export const LEVELS: LevelDef[] = [
       "#E.......#...S....#........#",
       "############################",
     ],
+    cameras: [
+      { at: [9, 21], sweep: [135, 225], period: 6 },
+      { at: [13, 9], sweep: [60, 120], period: 5 },
+    ],
     guards: [
-      { route: [[4, 2]], looks: [[90, 0]], lookEach: 1.6, target: true },
-      { route: [[23, 2]], looks: [[90, 180]], lookEach: 1.6, target: true },
-      { route: [[20, 12]], looks: [[90, 0, 180]], lookEach: 1.3, target: true },
+      { route: [[4, 2]], looks: [[90, 0]], lookEach: 1.6, target: true, name: "열쇠" },
+      { route: [[23, 2]], looks: [[90, 180]], lookEach: 1.6, target: true, name: "열쇠" },
+      { route: [[20, 12]], looks: [[90, 0, 180]], lookEach: 1.3, target: true, name: "열쇠" },
       { route: [[11, 1], [16, 1], [16, 4], [11, 4]], waits: [0.8, 0.8, 0.8, 0.8] },
       { route: [[1, 6], [26, 6]], waits: [1, 1], looks: [[0], [180]] },
       { route: [[26, 8], [1, 8]], waits: [1, 1], looks: [[180], [0]] },
@@ -301,10 +287,20 @@ export const LEVELS: LevelDef[] = [
     ],
     tips: [],
     story: [
-      { who: "부엉", text: "마지막이야. 회색 우산 본사." },
-      { who: "부엉", text: "금고 열쇠를 나눠 가진 셋. 위층 양 끝 방에 둘, 가운데 층 오른쪽 방에 하나." },
+      { who: "부엉", text: "회색 우산 본사. 금고 열쇠를 셋이 나눠 가졌어." },
+      { who: "부엉", text: "위층 양 끝 방에 둘, 가운데 층 오른쪽 방에 하나." },
+      { who: "나", text: "열쇠를 모으면 장부야?" },
+      { who: "부엉", text: "원본. 20년 동안 이 도시를 묶어 둔 거." },
       { who: "부엉", text: "여긴 경비도 빠르고 눈도 밝아. 소리를 아껴 써." },
-      { who: "나", text: "할래." },
+    ],
+    after: [
+      { who: "나", text: "금고, 비어 있어." },
+      { who: "부엉", text: "…역시 거기로 옮겼군. 부두야." },
+      { who: "나", text: "거기가 어딘지 어떻게 알아?" },
     ],
   },
+  M31,
+  M32,
+  M33,
+  M34,
 ];

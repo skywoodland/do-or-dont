@@ -1,4 +1,4 @@
-import type { LevelDef } from "./levels";
+import type { ChoiceKey, ChoiceValue, Cond, LevelDef } from "./types";
 
 export type V = { x: number; y: number };
 export type Tile = { c: number; r: number };
@@ -50,9 +50,23 @@ export const TUNE = {
   killNoise: 1.8,
   searchTime: 3.5,
   noiseLife: 0.8,
+  /** 경비견: 이동 배율 · 시야 · 냄새(방향 상관없이 알아채는 거리) · 소리를 듣는 거리 배율 */
+  dogSpeed: 1.3,
+  dogRange: 3.4,
+  dogHalf: rad(50),
+  dogSmell: 1.8,
+  dogHear: 1.5,
+  /** 중무장 경비: 이동 배율 · 바로 뒤에서만 처치 (바라보는 방향에서 이 각도 밖) */
+  heavySpeed: 0.85,
+  heavyKillAngle: rad(120),
+  /** 카메라: 시야 · 알람이 울리면 이 거리 안 경비가 달려와요 · 다시 울리기까지 */
+  cameraRange: 5.5,
+  cameraHalf: rad(26),
+  cameraCall: 9,
+  cameraCooldown: 3,
 };
 
-export type GState = "patrol" | "suspect" | "alert" | "investigate" | "search" | "return" | "dead";
+export type GState = "patrol" | "suspect" | "alert" | "investigate" | "search" | "return" | "dead" | "spared";
 
 export interface Waypoint {
   p: V;
@@ -84,6 +98,23 @@ export interface Guard {
   searchBase: number;
   isTarget: boolean;
   wary: boolean;
+  kind: "guard" | "dog" | "heavy";
+  name?: string;
+  choice?: ChoiceKey;
+  plea?: string;
+}
+
+export interface Camera {
+  /** 시야가 시작되는 점 (벽 가장자리) */
+  pos: V;
+  wall: Tile;
+  a0: number;
+  a1: number;
+  period: number;
+  t: number;
+  dir: number;
+  suspicion: number;
+  cooldown: number;
 }
 
 export interface Body {
@@ -110,13 +141,16 @@ export type GameEvent =
   | "pickupStone"
   | "pickupClock"
   | "clockRing"
+  | "cameraAlarm"
+  | "pickupDoc"
+  | "spared"
   | "lost"
   | "won";
 
 export type ItemKind = "stone" | "clock";
 export interface Pickup {
   pos: V;
-  kind: ItemKind;
+  kind: ItemKind | "doc";
   taken: boolean;
 }
 export interface Clock {
@@ -141,7 +175,10 @@ export class Game {
   time = 0;
   status: "play" | "won" | "lost" = "play";
   lostReason = "";
-  stats = { alerts: 0, kills: 0, bodiesFound: 0 };
+  stats = { alerts: 0, kills: 0, guardKills: 0, bodiesFound: 0 };
+  /** 이번 임무에서 고른 선택 */
+  choices: Partial<Record<ChoiceKey, ChoiceValue>> = {};
+  cameras: Camera[] = [];
   events: GameEvent[] = [];
   items = { stone: 0, clock: 0 };
   pickups: Pickup[] = [];
@@ -152,8 +189,9 @@ export class Game {
   readonly targetTotal: number;
   private onExit = false;
 
-  constructor(level: LevelDef) {
+  constructor(level: LevelDef, past: Partial<Record<ChoiceKey, ChoiceValue>> = {}) {
     this.level = level;
+    const ok = (c?: Cond) => !c || past[c.choice] === c.is;
     this.rows = level.map.length;
     this.cols = level.map[0].length;
     let start: Tile = { c: 1, r: 1 };
@@ -168,8 +206,8 @@ export class Game {
           exit = { c, r };
           return ".";
         }
-        if (ch === "o" || ch === "a") {
-          this.pickups.push({ pos: center({ c, r }), kind: ch === "o" ? "stone" : "clock", taken: false });
+        if (ch === "o" || ch === "a" || ch === "k") {
+          this.pickups.push({ pos: center({ c, r }), kind: ch === "o" ? "stone" : ch === "a" ? "clock" : "doc", taken: false });
           return ".";
         }
         return ch;
@@ -178,10 +216,11 @@ export class Game {
     this.exit = exit;
     this.items = { stone: level.items?.stone ?? 0, clock: level.items?.clock ?? 0 };
     this.speedMul = level.guardSpeed ?? 1;
-    this.targetTotal = level.guards.filter((g) => g.target).length;
+    const guardDefs = level.guards.filter((g) => ok(g.if));
+    this.targetTotal = guardDefs.filter((g) => g.target).length;
     this.player = { pos: center(start), dir: -Math.PI / 2, path: [], dest: null, running: false, noiseT: 0 };
 
-    level.guards.forEach((def, i) => {
+    guardDefs.forEach((def, i) => {
       const route: Waypoint[] = def.route.map(([c, r], k) => ({
         p: center({ c, r }),
         wait: def.route.length === 1 ? Infinity : def.waits?.[k] ?? 1,
@@ -213,8 +252,43 @@ export class Game {
         searchBase: 0,
         isTarget: !!def.target,
         wary: false,
+        kind: def.kind ?? "guard",
+        name: def.name,
+        choice: def.choice,
+        plea: def.plea,
       });
     });
+
+    for (const cd of level.cameras ?? []) {
+      if (!ok(cd.if)) continue;
+      const wall = { c: cd.at[0], r: cd.at[1] };
+      const a0 = rad(cd.sweep[0]);
+      const a1 = rad(cd.sweep[1]);
+      const mid = a0 + angDiff(a0, a1) / 2;
+      // 벽 옆의 바닥 쪽 가장자리에서 봐요
+      let best = { x: 0, y: 1 };
+      let bestD = Infinity;
+      for (const d of [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }]) {
+        if (!this.walkable(wall.c + d.x, wall.r + d.y)) continue;
+        const diff = Math.abs(angDiff(mid, Math.atan2(d.y, d.x)));
+        if (diff < bestD) {
+          bestD = diff;
+          best = d;
+        }
+      }
+      const c0 = center(wall);
+      this.cameras.push({
+        pos: { x: c0.x + best.x * 0.52, y: c0.y + best.y * 0.52 },
+        wall,
+        a0,
+        a1: a0 + angDiff(a0, a1),
+        period: cd.period ?? 6,
+        t: 0,
+        dir: a0,
+        suspicion: 0,
+        cooldown: 0,
+      });
+    }
   }
 
   // ───────────── 지형 ─────────────
@@ -371,11 +445,24 @@ export class Game {
   }
 
   get targetAlive(): boolean {
-    return this.guards.some((g) => g.isTarget && g.state !== "dead");
+    return this.targetsLeft > 0;
   }
 
   get targetsLeft(): number {
-    return this.guards.filter((g) => g.isTarget && g.state !== "dead").length;
+    return this.guards.filter((g) => g.isTarget && g.state !== "dead" && g.state !== "spared").length;
+  }
+
+  get docsTotal(): number {
+    return this.pickups.filter((p) => p.kind === "doc").length;
+  }
+
+  get docsLeft(): number {
+    return this.pickups.filter((p) => p.kind === "doc" && !p.taken).length;
+  }
+
+  /** 대상이 모두 정리되고 목표 물건을 모두 주웠는지 */
+  get exitOpen(): boolean {
+    return this.targetsLeft === 0 && this.docsLeft === 0;
   }
 
   // ───────────── 아이템 ─────────────
@@ -407,25 +494,60 @@ export class Game {
   // ───────────── 적 ─────────────
 
   viewOf(g: Guard): { range: number; half: number } {
+    if (g.kind === "dog") return { range: TUNE.dogRange, half: TUNE.dogHalf };
     const wide = g.wary || g.state === "alert";
     return { range: wide ? TUNE.waryRange : TUNE.range, half: wide ? TUNE.waryHalf : TUNE.half };
   }
 
   canSee(g: Guard, p: V): boolean {
-    if (g.state === "dead") return false;
+    if (g.state === "dead" || g.state === "spared") return false;
     const { range, half } = this.viewOf(g);
     const d = dist(g.pos, p);
+    // 경비견은 가까우면 등 뒤여도 냄새로 알아채요
+    if (g.kind === "dog" && d <= TUNE.dogSmell) return this.los(g.pos, p);
     if (d > range) return false;
     if (d > 0.05 && Math.abs(angDiff(g.dir, angleTo(g.pos, p))) > half) return false;
     return this.los(g.pos, p);
   }
 
   killable(g: Guard): boolean {
-    if (g.state === "dead") return false;
+    if (g.state === "dead" || g.state === "spared" || g.kind === "dog") return false;
     const p = this.player.pos;
     if (dist(g.pos, p) > TUNE.killDist) return false;
-    if (Math.abs(angDiff(g.dir, angleTo(g.pos, p))) < TUNE.killAngle) return false;
+    const need = g.kind === "heavy" ? TUNE.heavyKillAngle : TUNE.killAngle;
+    if (Math.abs(angDiff(g.dir, angleTo(g.pos, p))) < need) return false;
+    if (g.state === "alert" && this.canSee(g, p)) return false;
     return this.los(g.pos, p);
+  }
+
+  /** [처치할래 / 말래]를 물어볼 인물 (옆·뒤로 다가갔을 때) */
+  choiceCandidate(): Guard | null {
+    if (this.status !== "play") return null;
+    return this.guards.find((g) => g.choice && this.killable(g)) ?? null;
+  }
+
+  resolveChoice(g: Guard, v: ChoiceValue) {
+    if (!g.choice || g.state === "dead" || g.state === "spared") return;
+    this.choices[g.choice] = v;
+    if (v === "kill") this.kill(g);
+    else {
+      g.state = "spared";
+      g.path = [];
+      g.suspicion = 0;
+      this.events.push("spared");
+    }
+  }
+
+  private kill(g: Guard) {
+    g.state = "dead";
+    g.path = [];
+    this.bodies.push({ pos: { ...g.pos }, dir: g.dir, found: false, isTarget: g.isTarget });
+    this.stats.kills++;
+    if (!g.isTarget) this.stats.guardKills++;
+    this.player.dir = angleTo(this.player.pos, g.pos);
+    this.events.push("kill");
+    if (g.isTarget) this.events.push("targetDown");
+    this.addNoise(g.pos, TUNE.killNoise);
   }
 
   anyKillable(): boolean {
@@ -438,7 +560,7 @@ export class Game {
     let best: Guard | null = null;
     let bd = 0.8;
     for (const g of this.guards) {
-      if (!this.killable(g)) continue;
+      if (g.choice || !this.killable(g)) continue;
       const d = dist(pt, g.pos);
       if (d < bd) {
         bd = d;
@@ -446,23 +568,16 @@ export class Game {
       }
     }
     if (!best) return false;
-    best.state = "dead";
-    best.path = [];
-    this.bodies.push({ pos: { ...best.pos }, dir: best.dir, found: false, isTarget: best.isTarget });
-    this.stats.kills++;
-    this.player.dir = angleTo(this.player.pos, best.pos);
-    this.events.push("kill");
-    if (best.isTarget) this.events.push("targetDown");
-    this.addNoise(best.pos, TUNE.killNoise);
+    this.kill(best);
     return true;
   }
 
   private addNoise(pos: V, r: number) {
     this.noises.push({ pos: { ...pos }, r, age: 0 });
     for (const g of this.guards) {
-      if (g.state === "dead" || g.state === "alert" || g.state === "suspect") continue;
+      if (g.state === "dead" || g.state === "spared" || g.state === "alert" || g.state === "suspect") continue;
       if (g.state === "investigate" && g.urgent) continue;
-      if (dist(g.pos, pos) > r) continue;
+      if (dist(g.pos, pos) > r * (g.kind === "dog" ? TUNE.dogHear : 1)) continue;
       this.investigate(g, pos, false);
       this.events.push("heard");
     }
@@ -494,7 +609,8 @@ export class Game {
 
   /** 경로를 따라 움직이고, 도착하면 true */
   private moveAlong(g: Guard, speed: number, dt: number): { arrived: boolean; dir: number | null } {
-    let left = speed * this.speedMul * dt;
+    const kindMul = g.kind === "dog" ? TUNE.dogSpeed : g.kind === "heavy" ? TUNE.heavySpeed : 1;
+    let left = speed * this.speedMul * kindMul * dt;
     let dir: number | null = null;
     while (left > 1e-6 && g.path.length) {
       const t = g.path[0];
@@ -519,8 +635,53 @@ export class Game {
     this.events.push("lost");
   }
 
+  /** 카메라 알람: 근처 경비가 내 자리로 달려와요 */
+  private cameraAlarm(cam: Camera) {
+    const p = this.player.pos;
+    this.stats.alerts++;
+    this.events.push("cameraAlarm");
+    for (const g of this.guards) {
+      if (g.state === "dead" || g.state === "spared") continue;
+      if (dist(g.pos, cam.pos) > TUNE.cameraCall && dist(g.pos, p) > TUNE.cameraCall) continue;
+      g.state = "alert";
+      g.seeTimer = 0;
+      g.wary = true;
+      g.lastSeen = { ...p };
+      g.goal = { ...p };
+      g.path = this.findPath(g.pos, this.tileOf(p));
+    }
+  }
+
+  canCameraSee(cam: Camera, p: V): boolean {
+    const d = dist(cam.pos, p);
+    if (d > TUNE.cameraRange) return false;
+    if (Math.abs(angDiff(cam.dir, angleTo(cam.pos, p))) > TUNE.cameraHalf) return false;
+    return this.los(cam.pos, p);
+  }
+
+  private updateCamera(cam: Camera, dt: number) {
+    cam.t += dt;
+    const k = 0.5 - 0.5 * Math.cos((2 * Math.PI * cam.t) / cam.period);
+    cam.dir = cam.a0 + (cam.a1 - cam.a0) * k;
+    if (cam.cooldown > 0) {
+      cam.cooldown -= dt;
+      return;
+    }
+    const p = this.player.pos;
+    if (this.canCameraSee(cam, p)) {
+      const d = dist(cam.pos, p);
+      cam.suspicion = Math.min(1, cam.suspicion + dt / (TUNE.suspectBase + TUNE.suspectFar * (d / TUNE.cameraRange)));
+      this.events.push("suspect");
+      if (cam.suspicion >= 1) {
+        cam.suspicion = 0;
+        cam.cooldown = TUNE.cameraCooldown;
+        this.cameraAlarm(cam);
+      }
+    } else cam.suspicion = Math.max(0, cam.suspicion - dt * 0.5);
+  }
+
   private updateGuard(g: Guard, dt: number) {
-    if (g.state === "dead") return;
+    if (g.state === "dead" || g.state === "spared") return;
     const p = this.player.pos;
     const sees = this.canSee(g, p);
     const d = dist(g.pos, p);
@@ -694,6 +855,10 @@ export class Game {
     for (const it of this.pickups) {
       if (it.taken || dist(it.pos, pl.pos) > 0.45) continue;
       it.taken = true;
+      if (it.kind === "doc") {
+        this.events.push("pickupDoc");
+        continue;
+      }
       this.items[it.kind]++;
       this.events.push(it.kind === "stone" ? "pickupStone" : "pickupClock");
     }
@@ -722,7 +887,7 @@ export class Game {
     const pt = this.tileOf(pl.pos);
     const atExit = pt.c === this.exit.c && pt.r === this.exit.r;
     if (atExit && !this.onExit) {
-      if (this.targetAlive) this.events.push("exitLocked");
+      if (!this.exitOpen) this.events.push("exitLocked");
       else {
         this.status = "won";
         this.events.push("won");
@@ -730,6 +895,8 @@ export class Game {
       }
     }
     this.onExit = atExit;
+
+    for (const cam of this.cameras) this.updateCamera(cam, dt);
 
     for (const g of this.guards) {
       this.updateGuard(g, dt);

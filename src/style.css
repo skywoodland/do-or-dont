@@ -610,3 +610,36 @@ button:active {
 .bottom .wait svg {
   display: none;
 }
+
+/* 선택 · 결말 */
+.btn.kill {
+  background: var(--red);
+  color: #1a0606;
+}
+.choice-note {
+  margin: 14px 0 0;
+  text-align: center;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.scene {
+  list-style: none !important;
+  padding: 0 !important;
+  color: #c7cfdd;
+  font-size: 15px;
+  line-height: 1.8;
+}
+.epilogue {
+  margin: 6px 0 18px;
+  font-size: 14px;
+  color: var(--amber);
+  text-align: center;
+}
+.levels button.ending .n {
+  color: var(--violet);
+}
+.legend .l-doc { background: #e8c468; border-radius: 2px; }
+.legend .l-cam { background: #8fa3bf; border-radius: 2px; }
+.legend .tri.l-dog { border-left-color: #b07a4a; }
+.legend .tri.l-heavy { border-left-color: #7c8798; }
