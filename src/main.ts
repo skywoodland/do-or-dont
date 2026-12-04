@@ -66,6 +66,28 @@ let holdEdge = false;
 /** 앞서 보기: 실제로 움직인 방향을 천천히 따라가요 */
 let lookOff: V = { x: 0, y: 0 };
 let lastPos: V = { x: 0, y: 0 };
+
+// ───────────── 조작 설정 (이 기기에만) ─────────────
+
+type Controls = { mode: "joystick" | "tap"; x: number; y: number; size: number; alpha: number; set: boolean };
+const CONTROLS_KEY = "do-or-dont:controls:v1";
+const DEFAULT_CONTROLS: Controls = { mode: "joystick", x: 0.24, y: 0.8, size: 58, alpha: 0.5, set: false };
+function loadControls(): Controls {
+  try {
+    const c = JSON.parse(localStorage.getItem(CONTROLS_KEY) ?? "");
+    if (c && (c.mode === "joystick" || c.mode === "tap")) return { ...DEFAULT_CONTROLS, ...c };
+  } catch {
+    /* 처음 */
+  }
+  return { ...DEFAULT_CONTROLS };
+}
+let controls = loadControls();
+let setupOpen = false;
+/** 조이스틱 방향 (길이 1) */
+let joyDir: V | null = null;
+let joyPointer: number | null = null;
+const joyEl = $("joy");
+const joyKnob = joyEl.querySelector<HTMLElement>(".joy-knob")!;
 let aiming = false;
 let mapOpen = false;
 let itemsShown = "";
@@ -155,10 +177,15 @@ function startLevel(i: number, quick = false) {
   resize();
 
   const newTips = lv.tips.filter((k) => !seenTips().has(k));
-  const afterBrief = () => {
+  const showTips = () => {
     if (newTips.length) openTips(newTips, () => {}, "새로운 것");
     else closeModal();
   };
+  const afterBrief = () => {
+    if (i === 0 && !controls.set) openSetup(showTips);
+    else showTips();
+  };
+  placeJoy();
   if (quick) afterBrief();
   else openBrief(i, afterBrief);
 }
@@ -257,7 +284,7 @@ $("btn-help").addEventListener("click", () => {
   const order: TipKey[] = ["move", "time", "vision", "wait", "map", "suspect", "alert", "kill", "run", "stone", "clock", "target", "choice", "item", "body", "camera", "dog", "heavy"];
   const keys = order.filter((k) => seen.has(k) || game!.level.tips.includes(k));
   stopInput();
-  openTips(keys, () => {}, "도움말");
+  openTips(keys, () => {}, "도움말", { label: "조작 설정", run: () => openSetup(() => {}) });
 });
 
 // ───────────── 아래 창 ─────────────
@@ -341,7 +368,7 @@ function showEnding(id: EndingId, fresh: boolean) {
   $("e-done").addEventListener("click", () => (fresh ? showTitle() : (closeModal(), showTitle())));
 }
 
-function openTips(keys: TipKey[], done: () => void, pill = "새로운 것") {
+function openTips(keys: TipKey[], done: () => void, pill = "새로운 것", extra?: { label: string; run: () => void }) {
   if (!keys.length) return done();
   let page = 0;
   const draw = () => {
@@ -354,9 +381,14 @@ function openTips(keys: TipKey[], done: () => void, pill = "새로운 것") {
       <ul>${tip.lines.map((l) => `<li>${l}</li>`).join("")}</ul>
       ${keys.length > 1 ? `<div class="dots">${keys.map((_, k) => `<i class="${k === page ? "on" : ""}"></i>`).join("")}</div>` : ""}
       <div class="btns">
+        ${extra ? `<button class="btn" id="tip-extra">${extra.label}</button>` : ""}
         ${page > 0 ? `<button class="btn" id="tip-prev">이전</button>` : ""}
         <button class="btn primary" id="tip-next">${last ? "알겠어요" : "다음"}</button>
       </div>`);
+    $("tip-extra")?.addEventListener("click", () => {
+      closeModal();
+      extra?.run();
+    });
     $("tip-prev")?.addEventListener("click", () => {
       page--;
       draw();
@@ -460,6 +492,7 @@ function stopInput() {
   holdAt = null;
   holdEdge = false;
   waitHeld = false;
+  joyEnd();
   waitBtn.classList.remove("on");
   game?.clearDest();
 }
@@ -480,7 +513,7 @@ function toWorld(e: { clientX: number; clientY: number }) {
 }
 
 canvas.addEventListener("pointerdown", (e) => {
-  if (!game || modalOpen || mapOpen || game.status !== "play") return;
+  if (!game || modalOpen || mapOpen || setupOpen || game.status !== "play") return;
   const p = toWorld(e);
   if (aiming) {
     if (game.throwStone(p)) {
@@ -490,6 +523,7 @@ canvas.addEventListener("pointerdown", (e) => {
     return;
   }
   if (game.tryKillAt(p)) return;
+  if (controls.mode === "joystick") return;
   holding = true;
   holdPointer = e.pointerId;
   holdAt = { x: e.clientX, y: e.clientY };
@@ -515,7 +549,7 @@ canvas.addEventListener("pointerup", release);
 canvas.addEventListener("pointercancel", release);
 
 waitBtn.addEventListener("pointerdown", (e) => {
-  if (!game || modalOpen || mapOpen) return;
+  if (!game || modalOpen || mapOpen || setupOpen) return;
   waitHeld = true;
   waitBtn.classList.add("on");
   waitBtn.setPointerCapture(e.pointerId);
@@ -530,7 +564,7 @@ waitBtn.addEventListener("contextmenu", (e) => e.preventDefault());
 
 // PC: 스페이스 = 기다리기, R = 다시
 window.addEventListener("keydown", (e) => {
-  if (!game || modalOpen) return;
+  if (!game || modalOpen || setupOpen) return;
   if (e.key === "m" || e.key === "M") return mapOpen ? closeMap() : openMap();
   if (mapOpen) return;
   if (e.code === "Space") {
@@ -542,9 +576,179 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("keyup", (e) => {
   if (e.code === "Space") waitUp();
 });
+
+// PC: 방향키·WASD = 조이스틱
+const keysDown = new Set<string>();
+const KEY_DIRS: Record<string, [number, number]> = {
+  ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1],
+  ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0],
+};
+function keyJoy() {
+  if (joyPointer !== null) return;
+  let x = 0;
+  let y = 0;
+  for (const k of keysDown) {
+    x += KEY_DIRS[k][0];
+    y += KEY_DIRS[k][1];
+  }
+  const d = Math.hypot(x, y);
+  joyDir = d ? { x: x / d, y: y / d } : null;
+}
+window.addEventListener("keydown", (e) => {
+  if (!KEY_DIRS[e.code] || !game || modalOpen || setupOpen || mapOpen) return;
+  e.preventDefault();
+  keysDown.add(e.code);
+  keyJoy();
+});
+window.addEventListener("keyup", (e) => {
+  if (!KEY_DIRS[e.code]) return;
+  keysDown.delete(e.code);
+  keyJoy();
+});
+window.addEventListener("blur", () => {
+  keysDown.clear();
+  keyJoy();
+});
 window.addEventListener("blur", stopInput);
 
 // ───────────── 화면 크기 ─────────────
+
+// ───────────── 조이스틱 ─────────────
+
+function placeJoy() {
+  const show = controls.mode === "joystick" || setupOpen;
+  joyEl.classList.toggle("hidden", controls.mode !== "joystick");
+  if (!show) return;
+  const s = controls.size;
+  const x = Math.min(cssW - s - 6, Math.max(s + 6, controls.x * cssW));
+  const y = Math.min(cssH - s - 6, Math.max(s + 6, controls.y * cssH));
+  joyEl.style.width = joyEl.style.height = `${s * 2}px`;
+  joyEl.style.left = `${x - s}px`;
+  joyEl.style.top = `${y - s}px`;
+  joyEl.style.setProperty("--joy-a", String(controls.alpha));
+}
+
+function joyCenter() {
+  const r = joyEl.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+}
+
+function joyMove(e: PointerEvent) {
+  const c = joyCenter();
+  const reach = controls.size * 0.62;
+  let dx = e.clientX - c.x;
+  let dy = e.clientY - c.y;
+  const d = Math.hypot(dx, dy);
+  if (d > reach) {
+    dx = (dx / d) * reach;
+    dy = (dy / d) * reach;
+  }
+  joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+  joyDir = d > reach * 0.22 ? { x: dx / Math.hypot(dx, dy), y: dy / Math.hypot(dx, dy) } : null;
+}
+
+function joyEnd() {
+  joyPointer = null;
+  joyDir = null;
+  joyKnob.style.transform = "";
+  joyEl.classList.remove("active");
+  if (game) game.player.moveDir = null;
+}
+
+let dragFrom: { px: number; py: number; x: number; y: number } | null = null;
+joyEl.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  joyEl.setPointerCapture(e.pointerId);
+  if (setupOpen) {
+    dragFrom = { px: e.clientX, py: e.clientY, x: controls.x, y: controls.y };
+    return;
+  }
+  if (!game || modalOpen || mapOpen || game.status !== "play") return;
+  joyPointer = e.pointerId;
+  joyEl.classList.add("active");
+  joyMove(e);
+});
+joyEl.addEventListener("pointermove", (e) => {
+  if (setupOpen && dragFrom) {
+    controls.x = Math.min(0.95, Math.max(0.05, dragFrom.x + (e.clientX - dragFrom.px) / cssW));
+    controls.y = Math.min(0.95, Math.max(0.05, dragFrom.y + (e.clientY - dragFrom.py) / cssH));
+    placeJoy();
+    return;
+  }
+  if (e.pointerId === joyPointer) joyMove(e);
+});
+const joyUp = (e: PointerEvent) => {
+  if (setupOpen) {
+    dragFrom = null;
+    // 화면 안으로 들어온 실제 자리로 저장
+    const c = joyEl.getBoundingClientRect();
+    const st = stage.getBoundingClientRect();
+    controls.x = (c.left + c.width / 2 - st.left) / cssW;
+    controls.y = (c.top + c.height / 2 - st.top) / cssH;
+    return;
+  }
+  if (e.pointerId === joyPointer) joyEnd();
+};
+joyEl.addEventListener("pointerup", joyUp);
+joyEl.addEventListener("pointercancel", joyUp);
+joyEl.addEventListener("contextmenu", (e) => e.preventDefault());
+
+// ───────────── 조작 설정 창 ─────────────
+
+const setupEl = $("joy-setup");
+const sizeIn = $<HTMLInputElement>("joy-size");
+const alphaIn = $<HTMLInputElement>("joy-alpha");
+let setupDone: () => void = () => {};
+
+function drawSetup() {
+  setupEl.querySelectorAll<HTMLButtonElement>("#joy-mode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === controls.mode));
+  $("joy-sliders").classList.toggle("hidden", controls.mode !== "joystick");
+  $("joy-hint").textContent =
+    controls.mode === "joystick"
+      ? "조이스틱을 끌어서 손에 편한 자리로 옮겨요."
+      : "가고 싶은 곳을 누르고 있으면 그쪽으로 걸어가요. 화면 가장자리를 누르고 있으면 쭉 가요.";
+  sizeIn.value = String(controls.size);
+  alphaIn.value = String(Math.round(controls.alpha * 100));
+  joyEl.classList.toggle("editing", controls.mode === "joystick");
+  placeJoy();
+}
+
+function openSetup(done: () => void) {
+  stopInput();
+  closeModal();
+  setupOpen = true;
+  setupDone = done;
+  setupEl.classList.remove("hidden");
+  drawSetup();
+}
+
+setupEl.querySelectorAll<HTMLButtonElement>("#joy-mode button").forEach((b) =>
+  b.addEventListener("click", () => {
+    controls.mode = b.dataset.mode as Controls["mode"];
+    drawSetup();
+  }),
+);
+sizeIn.addEventListener("input", () => {
+  controls.size = Number(sizeIn.value);
+  placeJoy();
+});
+alphaIn.addEventListener("input", () => {
+  controls.alpha = Number(alphaIn.value) / 100;
+  placeJoy();
+});
+$("joy-reset").addEventListener("click", () => {
+  controls = { ...DEFAULT_CONTROLS, mode: controls.mode };
+  drawSetup();
+});
+$("joy-done").addEventListener("click", () => {
+  controls.set = true;
+  localStorage.setItem(CONTROLS_KEY, JSON.stringify(controls));
+  setupOpen = false;
+  setupEl.classList.add("hidden");
+  joyEl.classList.remove("editing");
+  placeJoy();
+  setupDone();
+});
 
 function resize() {
   const r = stage.getBoundingClientRect();
@@ -555,6 +759,7 @@ function resize() {
   canvas.height = Math.round(cssH * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (game) view = cameraView(game, cam, cssW, cssH, tileSizeFor(cssW));
+  placeJoy();
 }
 new ResizeObserver(resize).observe(stage);
 
@@ -568,11 +773,13 @@ function frame(now: number) {
   if (game && !playEl.classList.contains("hidden")) {
     let flowing = false;
     // 가장자리를 누르고 있을 때만, 화면이 움직여도 손가락 쪽으로 쭉 가요
-    if (holding && holdAt && holdEdge && !modalOpen && !mapOpen) {
+    if (holding && holdAt && holdEdge && !modalOpen && !mapOpen && !setupOpen) {
       game.setDestPoint(toWorld({ clientX: holdAt.x, clientY: holdAt.y }));
     }
-    if (!modalOpen && !mapOpen && game.status === "play") {
-      flowing = waitHeld || (holding && game.player.path.length > 0);
+    const busy = modalOpen || mapOpen || setupOpen;
+    game.player.moveDir = !busy && joyDir ? joyDir : null;
+    if (!busy && game.status === "play") {
+      flowing = waitHeld || (holding && game.player.path.length > 0) || (!!game.player.moveDir && game.canWalk(game.player.moveDir));
       if (flowing) {
         let left = dt;
         while (left > 1e-6 && game.status === "play") {
@@ -657,6 +864,7 @@ showTitle();
     // 시험용: 도움말 없이 바로 화면만
     if (new URLSearchParams(location.search).has("shot")) closeModal();
     if (new URLSearchParams(location.search).has("brief")) openBrief(lv - 1, closeModal);
+    if (new URLSearchParams(location.search).has("setup")) openSetup(() => {});
   }
 }
 requestAnimationFrame(frame);

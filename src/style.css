@@ -726,3 +726,93 @@ button:active {
   height: 40%;
   background: linear-gradient(to bottom, rgba(22, 28, 40, 0), var(--panel));
 }
+
+/* 조이스틱 */
+.joy {
+  position: absolute;
+  z-index: 3;
+  border-radius: 50%;
+  background: rgba(233, 237, 245, calc(var(--joy-a, 0.5) * 0.22));
+  border: 2px solid rgba(233, 237, 245, calc(var(--joy-a, 0.5) * 0.7));
+  touch-action: none;
+}
+.joy-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46%;
+  height: 46%;
+  margin: -23% 0 0 -23%;
+  border-radius: 50%;
+  background: rgba(233, 237, 245, calc(var(--joy-a, 0.5) * 0.9));
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+.joy.active {
+  border-color: rgba(94, 230, 181, calc(var(--joy-a, 0.5) + 0.2));
+}
+.joy.editing {
+  border: 2px dashed var(--mint);
+  animation: joy-pulse 1.2s ease-in-out infinite;
+  cursor: grab;
+}
+@keyframes joy-pulse {
+  50% {
+    box-shadow: 0 0 0 8px rgba(94, 230, 181, 0.18);
+  }
+}
+.joy-setup {
+  position: absolute;
+  z-index: 4;
+  left: 12px;
+  right: 12px;
+  top: 12px;
+  padding: 16px;
+  border-radius: 18px;
+  background: rgba(22, 28, 40, 0.94);
+  border: 1px solid var(--line);
+}
+.joy-setup b {
+  font-size: 17px;
+}
+.joy-setup p {
+  margin: 6px 0 12px;
+  color: var(--sub);
+  font-size: 14px;
+}
+.joy-setup .seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.joy-setup .seg button {
+  padding: 10px 0;
+  border-radius: 12px;
+  background: #1f2738;
+  color: var(--sub);
+  font-weight: 700;
+  font-size: 14px;
+}
+.joy-setup .seg button.on {
+  background: var(--mint);
+  color: #06281c;
+}
+.joy-setup label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0;
+  font-size: 14px;
+  color: var(--sub);
+}
+.joy-setup label span {
+  width: 44px;
+}
+.joy-setup input[type="range"] {
+  flex: 1;
+  accent-color: var(--mint);
+}
+.joy-setup .btns {
+  margin-top: 12px;
+}

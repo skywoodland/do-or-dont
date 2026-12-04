@@ -168,7 +168,8 @@ export class Game {
   readonly rows: number;
   readonly tiles: string[][];
   readonly exit: Tile;
-  player: { pos: V; dir: number; path: V[]; dest: Tile | null; destPt: V | null; running: boolean; noiseT: number };
+  /** moveDir: 조이스틱 방향 (길이 1), 있으면 길(path) 대신 이쪽으로 걸어요 */
+  player: { pos: V; dir: number; path: V[]; dest: Tile | null; destPt: V | null; moveDir: V | null; running: boolean; noiseT: number };
   guards: Guard[] = [];
   bodies: Body[] = [];
   noises: Noise[] = [];
@@ -218,7 +219,7 @@ export class Game {
     this.speedMul = level.guardSpeed ?? 1;
     const guardDefs = level.guards.filter((g) => ok(g.if));
     this.targetTotal = guardDefs.filter((g) => g.target).length;
-    this.player = { pos: center(start), dir: -Math.PI / 2, path: [], dest: null, destPt: null, running: false, noiseT: 0 };
+    this.player = { pos: center(start), dir: -Math.PI / 2, path: [], dest: null, destPt: null, moveDir: null, running: false, noiseT: 0 };
 
     guardDefs.forEach((def, i) => {
       const route: Waypoint[] = def.route.map(([c, r], k) => ({
@@ -470,6 +471,42 @@ export class Game {
     if (this.lineWalkable(before, pt)) path[path.length - 1] = pt;
     else path.push(pt);
     pl.path = path;
+  }
+
+  /** 몸(반지름 0.26)이 벽에 닿지 않는 자리인지 */
+  private freeAt(x: number, y: number): boolean {
+    const k = 0.26;
+    return !(this.opaqueAt(x - k, y - k) || this.opaqueAt(x + k, y - k) || this.opaqueAt(x - k, y + k) || this.opaqueAt(x + k, y + k));
+  }
+
+  /** 조이스틱 방향으로 한 걸음 — 막히면 벽을 따라 미끄러져요. 움직였으면 true */
+  private walkDir(d: V, len: number): boolean {
+    // 막히면 걸음을 줄여 벽 바로 앞까지는 다가가요
+    for (let k = 0; k < 6; k++, len /= 2) if (this.walkDirOnce(d, len)) return true;
+    return false;
+  }
+
+  private walkDirOnce(d: V, len: number): boolean {
+    const p = this.player.pos;
+    const tries = [
+      { x: p.x + d.x * len, y: p.y + d.y * len },
+      { x: p.x + Math.sign(d.x) * len * Math.max(Math.abs(d.x), 0.5), y: p.y },
+      { x: p.x, y: p.y + Math.sign(d.y) * len * Math.max(Math.abs(d.y), 0.5) },
+    ];
+    for (const t of tries) {
+      if ((t.x === p.x && t.y === p.y) || !this.freeAt(t.x, t.y)) continue;
+      this.player.pos = t;
+      return true;
+    }
+    return false;
+  }
+
+  /** 지금 조이스틱 방향으로 움직일 수 있는지 (벽에 꽉 막혔으면 시간도 안 흘러요) */
+  canWalk(d: V): boolean {
+    const save = this.player.pos;
+    const ok = this.walkDir(d, 0.05) && dist(save, this.player.pos) > 0.003;
+    this.player.pos = save;
+    return ok;
   }
 
   clearDest() {
@@ -861,7 +898,19 @@ export class Game {
 
     // 플레이어
     const pl = this.player;
-    if (pl.path.length) {
+    if (pl.moveDir) {
+      pl.path = [];
+      const d = pl.moveDir;
+      pl.dir = Math.atan2(d.y, d.x);
+      const moved = this.walkDir(d, (pl.running ? TUNE.run : TUNE.walk) * dt);
+      if (moved && pl.running) {
+        pl.noiseT += dt;
+        if (pl.noiseT >= TUNE.runNoiseEvery) {
+          pl.noiseT = 0;
+          this.addNoise(pl.pos, TUNE.runNoise);
+        }
+      }
+    } else if (pl.path.length) {
       let left = (pl.running ? TUNE.run : TUNE.walk) * dt;
       while (left > 1e-6 && pl.path.length) {
         const t = pl.path[0];

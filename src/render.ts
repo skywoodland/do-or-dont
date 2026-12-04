@@ -799,7 +799,7 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
     ctx.stroke();
     ctx.save();
     ctx.translate(px, py);
-    drawPlayer(ctx, T, pl.dir, game.time, pl.path.length > 0);
+    drawPlayer(ctx, T, pl.dir, game.time, pl.path.length > 0 || !!pl.moveDir);
     ctx.restore();
   }
 

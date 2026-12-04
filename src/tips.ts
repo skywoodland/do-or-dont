@@ -62,10 +62,10 @@ const finger = (x: number, y: number) =>
 
 export const TIPS: Record<TipKey, Tip> = {
   move: {
-    title: "누르고 있는 동안 움직여요",
-    lines: ["가고 싶은 곳을 누른 채로 있으면 그쪽으로 걸어가요.", "손을 떼면 그 자리에 바로 멈춰요.", "초록 출구까지 가면 임무 완료예요."],
+    title: "조이스틱을 끄는 동안 움직여요",
+    lines: ["아래 반투명 조이스틱을 끄는 쪽으로 걸어가요.", "손을 떼면 그 자리에 바로 멈춰요.", "초록 출구까지 가면 임무 완료예요. 위치·크기는 [?] > 조작 설정에서 바꿔요."],
     svg: frame(
-      `${player(40, 60)}<path d="M54 60 H170" stroke="${C.player}" stroke-width="3" stroke-dasharray="2 9" stroke-linecap="round"/>${finger(190, 60)}`,
+      `${player(40, 60)}<path d="M54 60 H120" stroke="${C.player}" stroke-width="3" stroke-dasharray="2 9" stroke-linecap="round"/><circle cx="178" cy="60" r="30" fill="rgba(233,237,245,0.10)" stroke="rgba(233,237,245,0.45)" stroke-width="2"/><circle cx="194" cy="60" r="13" fill="rgba(233,237,245,0.55)"/>${finger(204, 70)}`,
     ),
   },
   time: {

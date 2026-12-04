@@ -42,6 +42,23 @@
         </div>
         <div id="stage">
           <canvas id="cv"></canvas>
+          <div id="joy" class="joy hidden" aria-label="이동 조이스틱"><div class="joy-knob"></div></div>
+          <div id="joy-setup" class="joy-setup hidden">
+            <b>조작 설정</b>
+            <p id="joy-hint">조이스틱을 끌어서 손에 편한 자리로 옮겨요.</p>
+            <div class="seg" id="joy-mode">
+              <button data-mode="joystick">조이스틱</button>
+              <button data-mode="tap">누른 곳으로 가기</button>
+            </div>
+            <div id="joy-sliders">
+              <label><span>크기</span><input type="range" id="joy-size" min="40" max="84" step="1" /></label>
+              <label><span>진하기</span><input type="range" id="joy-alpha" min="20" max="90" step="1" /></label>
+            </div>
+            <div class="btns">
+              <button class="btn" id="joy-reset">기본값</button>
+              <button class="btn primary" id="joy-done">완료</button>
+            </div>
+          </div>
           <div id="toast" class="toast"></div>
         </div>
         <footer class="bottom">
