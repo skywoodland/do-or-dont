@@ -60,7 +60,7 @@ button:active {
 
 /* ───── 첫 화면 ───── */
 #title {
-  padding: 56px 22px 24px;
+  padding: 0 22px 24px;
   overflow-y: auto;
   background: radial-gradient(120% 60% at 50% 0%, #1b2436 0%, var(--bg) 60%);
 }
@@ -643,3 +643,86 @@ button:active {
 .legend .l-cam { background: #8fa3bf; border-radius: 2px; }
 .legend .tri.l-dog { border-left-color: #b07a4a; }
 .legend .tri.l-heavy { border-left-color: #7c8798; }
+
+/* 그림 */
+.cover {
+  position: relative;
+  margin: 0 -22px;
+}
+.cover-art svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 360 / 300;
+}
+.cover::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 40%;
+  background: linear-gradient(to bottom, rgba(14, 18, 26, 0), var(--bg));
+  pointer-events: none;
+}
+.cover .logo {
+  position: absolute;
+  left: 22px;
+  top: 34px;
+  z-index: 1;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.7);
+}
+#title {
+  background: var(--bg);
+}
+.levels .chapter {
+  position: relative;
+  height: 92px;
+  margin: 18px 0 2px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.levels .chapter .ch-art,
+.levels .chapter .ch-art svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.levels .chapter span {
+  position: absolute;
+  left: 14px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(8, 10, 15, 0.75);
+  color: var(--amber);
+}
+.levels .chapter.plain {
+  height: auto;
+  border: 0;
+  overflow: visible;
+}
+.levels .chapter.plain span {
+  position: static;
+  padding: 0;
+  background: none;
+}
+.sheet .art {
+  height: 168px;
+  margin: -22px -20px 16px;
+  border-radius: 26px 26px 0 0;
+  overflow: hidden;
+  position: relative;
+}
+.sheet .art svg {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+.sheet .art::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 40%;
+  background: linear-gradient(to bottom, rgba(22, 28, 40, 0), var(--panel));
+}

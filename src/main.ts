@@ -1,5 +1,7 @@
 import "./style.css";
 import { Game, Guard, V } from "./game";
+import { SCENE_ART } from "./art/scenes";
+import { CHAPTER_ART, ENDING_ART, TITLE_ART } from "./art/covers";
 import { ENDINGS, EndingId, PLAYSTYLE_LINE, endingFor, loadStory, playstyle, reactionLine, saveStory, visibleLines } from "./story";
 import type { StoryLine } from "./types";
 import { LEVELS } from "./levels";
@@ -71,13 +73,15 @@ function showTitle() {
   playEl.classList.add("hidden");
   titleEl.classList.remove("hidden");
   const prog = loadProgress();
+  const coverEl = $("cover-art");
+  if (!coverEl.innerHTML) coverEl.innerHTML = TITLE_ART;
   const list = $("level-list");
   list.innerHTML = "";
   LEVELS.forEach((lv, i) => {
     if (i === 0 || LEVELS[i - 1].chapter !== lv.chapter) {
       const h = document.createElement("li");
       h.className = "chapter";
-      h.textContent = CHAPTER_NAMES[lv.chapter];
+      h.innerHTML = `<div class="ch-art">${CHAPTER_ART[lv.chapter]}</div><span>${CHAPTER_NAMES[lv.chapter]}</span>`;
       list.appendChild(h);
     }
     const li = document.createElement("li");
@@ -96,8 +100,8 @@ function showTitle() {
   const st = loadStory();
   const ids: EndingId[] = ["A", "B", "C"];
   const h = document.createElement("li");
-  h.className = "chapter";
-  h.textContent = `결말 · ${st.endings.length}/3`;
+  h.className = "chapter plain";
+  h.innerHTML = `<span>결말 · ${st.endings.length}/3</span>`;
   list.appendChild(h);
   for (const id of ids) {
     const e = ENDINGS[id];
@@ -284,7 +288,7 @@ function openBrief(i: number, done: () => void) {
     st.seenBriefs.push(lv.id);
     saveStory(st);
   }
-  const html = `<span class="pill">${CHAPTER_NAMES[lv.chapter].split(" · ")[0]} · 임무 ${String(i + 1).padStart(2, "0")}${seen ? " · 다시 보는 대화" : ""}</span><h2>${lv.title}</h2>${chatHtml(lines, !seen)}<div class="btns"><button class="btn primary" id="go">임무 시작</button></div>`;
+  const html = `${SCENE_ART[lv.id] ? `<div class="art">${SCENE_ART[lv.id]}</div>` : ""}<span class="pill">${CHAPTER_NAMES[lv.chapter].split(" · ")[0]} · 임무 ${String(i + 1).padStart(2, "0")}${seen ? " · 다시 보는 대화" : ""}</span><h2>${lv.title}</h2>${chatHtml(lines, !seen)}<div class="btns"><button class="btn primary" id="go">임무 시작</button></div>`;
   openModal(html);
   $("go").addEventListener("click", done);
 }
@@ -319,6 +323,7 @@ function showEnding(id: EndingId, fresh: boolean) {
   const e = ENDINGS[id];
   const style = playstyle(st, LEVELS);
   openModal(`
+    <div class="art">${ENDING_ART[id]}</div>
     <span class="pill">결말 ${id}${fresh ? "" : " · 다시 보기"}</span>
     <h2>${e.title}</h2>
     <ul class="scene">${e.scene.map((l) => `<li>${l}</li>`).join("")}</ul>
@@ -623,6 +628,9 @@ showTitle();
   if (lv >= 1 && lv <= LEVELS.length) {
     startLevel(lv - 1, true);
     if (new URLSearchParams(location.search).has("map")) openMap();
+    // 시험용: 도움말 없이 바로 화면만
+    if (new URLSearchParams(location.search).has("shot")) closeModal();
+    if (new URLSearchParams(location.search).has("brief")) openBrief(lv - 1, closeModal);
   }
 }
 requestAnimationFrame(frame);

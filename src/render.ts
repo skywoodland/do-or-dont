@@ -31,6 +31,327 @@ export const COLORS = {
 
 const FONT = "Pretendard, system-ui, sans-serif";
 
+/** 칸마다 정해진 난수 (0~1) — 같은 맵은 늘 같은 모습 */
+function hash(c: number, r: number, k = 0): number {
+  let h = (c * 374761393 + r * 668265263 + k * 2147483647) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/** 가로등: 아래가 바닥인 벽 칸 중 일부 + 출구 근처 */
+function lampsOf(game: Game): { c: number; r: number }[] {
+  const out: { c: number; r: number }[] = [];
+  for (let r = 0; r < game.rows - 1; r++)
+    for (let c = 0; c < game.cols; c++) {
+      if (game.tiles[r][c] !== "#" || game.opaque(c, r + 1)) continue;
+      if (hash(c, r, 7) > 0.16) continue;
+      if (out.some((l) => Math.abs(l.c - c) + Math.abs(l.r - r) < 5)) continue;
+      out.push({ c, r });
+    }
+  return out;
+}
+
+interface Layer {
+  game: Game;
+  T: number;
+  scale: number;
+  canvas: HTMLCanvasElement;
+  lamps: { c: number; r: number }[];
+}
+let layer: Layer | null = null;
+
+/** 바닥·웅덩이·불빛·벽·상자를 한 번만 그려 두는 밑그림 */
+function groundLayer(game: Game, T: number, scale: number): Layer {
+  if (layer && layer.game === game && layer.T === T && layer.scale === scale) return layer;
+  const cv = document.createElement("canvas");
+  cv.width = Math.ceil(game.cols * T * scale);
+  cv.height = Math.ceil(game.rows * T * scale);
+  const g = cv.getContext("2d")!;
+  g.scale(scale, scale);
+  const lamps = lampsOf(game);
+
+  // 바닥: 젖은 아스팔트 + 이음매
+  for (let r = 0; r < game.rows; r++)
+    for (let c = 0; c < game.cols; c++) {
+      if (game.opaque(c, r)) continue;
+      const v = hash(c, r);
+      const l = 13 + Math.floor(v * 4);
+      g.fillStyle = `rgb(${l + 6},${l + 11},${l + 22})`;
+      g.fillRect(c * T, r * T, T, T);
+      g.fillStyle = "rgba(8,10,15,0.35)";
+      g.fillRect(c * T, r * T, T, 1);
+      g.fillRect(c * T, r * T, 1, T);
+      // 잔돌
+      for (let k = 0; k < 3; k++) {
+        g.fillStyle = hash(c, r, k + 1) > 0.5 ? "rgba(139,149,168,0.10)" : "rgba(0,0,0,0.18)";
+        g.fillRect(c * T + hash(c, r, k + 10) * (T - 3), r * T + hash(c, r, k + 20) * (T - 3), 2, 2);
+      }
+    }
+  // 웅덩이
+  for (let r = 0; r < game.rows; r++)
+    for (let c = 0; c < game.cols; c++) {
+      if (game.opaque(c, r) || hash(c, r, 3) > 0.1) continue;
+      const cx = c * T + T * (0.3 + hash(c, r, 4) * 0.4);
+      const cy = r * T + T * (0.3 + hash(c, r, 5) * 0.4);
+      g.fillStyle = "rgba(6,9,16,0.55)";
+      g.beginPath();
+      g.ellipse(cx, cy, T * (0.32 + hash(c, r, 6) * 0.25), T * 0.18, 0, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = "rgba(143,163,191,0.18)";
+      g.lineWidth = 1;
+      g.stroke();
+    }
+  // 불빛 번짐 (바닥에)
+  g.save();
+  g.globalCompositeOperation = "lighter";
+  for (const lp of lamps) {
+    const x = (lp.c + 0.5) * T;
+    const y = (lp.r + 1.1) * T;
+    const rad = T * 3.2;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, "rgba(255,181,71,0.22)");
+    gr.addColorStop(0.45, "rgba(255,181,71,0.07)");
+    gr.addColorStop(1, "rgba(255,181,71,0)");
+    g.fillStyle = gr;
+    g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+    // 젖은 바닥에 길게 비친 빛
+    g.fillStyle = "rgba(255,181,71,0.07)";
+    g.fillRect(x - T * 0.06, y, T * 0.12, T * 1.6);
+  }
+  g.restore();
+
+  // 벽: 위에서 본 지붕 + 바닥 쪽 벽돌 면
+  for (let r = 0; r < game.rows; r++)
+    for (let c = 0; c < game.cols; c++) {
+      const ch = game.tiles[r][c];
+      const x = c * T;
+      const y = r * T;
+      if (ch === "#") {
+        g.fillStyle = "#222A3B";
+        g.fillRect(x, y, T, T);
+        g.fillStyle = "rgba(58,69,96,0.35)";
+        if (!game.opaque(c, r - 1)) g.fillRect(x, y, T, 2);
+        if (!game.opaque(c - 1, r)) g.fillRect(x, y, 2, T);
+        if (!game.opaque(c + 1, r)) g.fillRect(x + T - 2, y, 2, T);
+        if (!game.opaque(c, r + 1)) {
+          const fh = Math.max(5, Math.round(T * 0.32));
+          g.fillStyle = "#33405A";
+          g.fillRect(x, y + T - fh, T, fh);
+          g.strokeStyle = "rgba(14,18,26,0.55)";
+          g.lineWidth = 1;
+          g.beginPath();
+          const row = fh / 2;
+          g.moveTo(x, y + T - row);
+          g.lineTo(x + T, y + T - row);
+          const off = c % 2 ? T / 4 : (3 * T) / 4;
+          g.moveTo(x + off, y + T - fh);
+          g.lineTo(x + off, y + T - row);
+          g.moveTo(x + ((off + T / 2) % T), y + T - row);
+          g.lineTo(x + ((off + T / 2) % T), y + T);
+          g.stroke();
+          g.fillStyle = "rgba(8,10,15,0.5)";
+          g.fillRect(x, y + T, T, Math.max(2, T * 0.08));
+        }
+      } else if (ch === "x") {
+        // 나무 상자 (그림자 → 옆면 → 윗면 → 널빤지)
+        g.fillStyle = "rgba(0,0,0,0.35)";
+        g.fillRect(x + 3, y + 5, T - 4, T - 4);
+        g.fillStyle = "#3A2E22";
+        g.fillRect(x + 2, y + 2, T - 4, T - 4);
+        g.fillStyle = "#57442F";
+        g.fillRect(x + 2, y + 2, T - 4, T - 4 - Math.max(3, T * 0.14));
+        g.strokeStyle = "#3A2E22";
+        g.lineWidth = 1;
+        g.beginPath();
+        for (const k of [0.36, 0.62]) {
+          g.moveTo(x + 3, y + T * k);
+          g.lineTo(x + T - 3, y + T * k);
+        }
+        g.stroke();
+        g.strokeStyle = "#7A6040";
+        g.lineWidth = 1.5;
+        g.strokeRect(x + 2.5, y + 2.5, T - 5, T - 5 - Math.max(3, T * 0.14));
+      }
+    }
+  // 가로등 몸체
+  for (const lp of lamps) {
+    const x = (lp.c + 0.5) * T;
+    const y = (lp.r + 1) * T - Math.max(5, T * 0.32);
+    g.fillStyle = "#0E121A";
+    g.fillRect(x - T * 0.16, y - 2, T * 0.32, 4);
+    g.fillStyle = "#FFB547";
+    g.beginPath();
+    g.arc(x, y + 3, T * 0.09, 0, Math.PI * 2);
+    g.fill();
+    const gr = g.createRadialGradient(x, y + 3, 0, x, y + 3, T * 0.5);
+    gr.addColorStop(0, "rgba(255,181,71,0.45)");
+    gr.addColorStop(1, "rgba(255,181,71,0)");
+    g.fillStyle = gr;
+    g.fillRect(x - T * 0.5, y + 3 - T * 0.5, T, T);
+  }
+  layer = { game, T, scale, canvas: cv, lamps };
+  return layer;
+}
+
+/** 위에서 본 우산 쓴 사람 (회색 우산 경비) */
+function umbrellaPerson(
+  ctx: CanvasRenderingContext2D,
+  T: number,
+  dir: number,
+  r: number,
+  canopy: string,
+  rim: string,
+  t: number,
+) {
+  ctx.save();
+  ctx.rotate(dir);
+  // 손전등을 든 손과 머리 (우산 앞쪽으로 살짝)
+  ctx.fillStyle = "#11151F";
+  ctx.beginPath();
+  ctx.arc(T * 0.2, T * 0.1, T * 0.08, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#FFB547";
+  ctx.beginPath();
+  ctx.arc(T * 0.28, T * 0.1, T * 0.04, 0, Math.PI * 2);
+  ctx.fill();
+  // 우산 천: 8조각, 가장자리가 안으로 살짝 휜 모양
+  const n = 8;
+  const spin = Math.sin(t * 0.7) * 0.05;
+  ctx.translate(-T * 0.03, 0);
+  ctx.beginPath();
+  for (let i = 0; i <= n; i++) {
+    const a = spin + (i / n) * Math.PI * 2;
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else {
+      const m = a - Math.PI / n;
+      ctx.quadraticCurveTo(Math.cos(m) * r * 0.86, Math.sin(m) * r * 0.86, px, py);
+    }
+  }
+  ctx.closePath();
+  ctx.fillStyle = canopy;
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.5, T * 0.06);
+  ctx.strokeStyle = rim;
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(8,10,15,0.35)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const a = spin + (i / n) * Math.PI * 2;
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a) * r * 0.97, Math.sin(a) * r * 0.97);
+  }
+  ctx.stroke();
+  // 빗방울 반짝임
+  ctx.fillStyle = "rgba(233,237,245,0.18)";
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.3, -r * 0.3, r * 0.32, r * 0.16, -0.7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#0E121A";
+  ctx.beginPath();
+  ctx.arc(0, 0, T * 0.035, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawDog(ctx: CanvasRenderingContext2D, T: number, dir: number, t: number, rim: string) {
+  ctx.save();
+  ctx.rotate(dir);
+  ctx.strokeStyle = "#6E4A2A";
+  ctx.lineWidth = Math.max(2, T * 0.07);
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(-T * 0.26, 0);
+  ctx.lineTo(-T * 0.42, Math.sin(t * 9) * T * 0.1);
+  ctx.stroke();
+  ctx.fillStyle = "#8A5C36";
+  ctx.beginPath();
+  ctx.ellipse(-T * 0.02, 0, T * 0.27, T * 0.16, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = Math.max(1.5, T * 0.05);
+  ctx.stroke();
+  ctx.fillStyle = "#A06C40";
+  ctx.beginPath();
+  ctx.arc(T * 0.25, 0, T * 0.12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#5A3A20";
+  for (const s of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(T * 0.22, s * T * 0.06);
+    ctx.lineTo(T * 0.2, s * T * 0.2);
+    ctx.lineTo(T * 0.3, s * T * 0.1);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.fillStyle = "#0E121A";
+  ctx.beginPath();
+  ctx.arc(T * 0.37, 0, T * 0.035, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawPlayer(ctx: CanvasRenderingContext2D, T: number, dir: number, t: number, moving: boolean) {
+  ctx.save();
+  ctx.rotate(dir);
+  ctx.scale(1.18, 1.18);
+  // 두건 끈 (움직이면 펄럭)
+  const flap = moving ? Math.sin(t * 14) * T * 0.06 : 0;
+  ctx.strokeStyle = "#3FBF93";
+  ctx.lineWidth = Math.max(2, T * 0.06);
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(-T * 0.18, -T * 0.04);
+  ctx.quadraticCurveTo(-T * 0.36, -T * 0.08 + flap, -T * 0.46, -T * 0.02 - flap);
+  ctx.moveTo(-T * 0.18, T * 0.04);
+  ctx.quadraticCurveTo(-T * 0.34, T * 0.1 - flap, -T * 0.44, T * 0.08 + flap);
+  ctx.stroke();
+  // 어깨 (어두운 옷)
+  ctx.fillStyle = "#1B2230";
+  ctx.beginPath();
+  ctx.ellipse(0, 0, T * 0.17, T * 0.27, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#0A0D14";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // 민트 두건 (머리)
+  ctx.fillStyle = "#5EE6B5";
+  ctx.beginPath();
+  ctx.arc(T * 0.02, 0, T * 0.15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#2E9E7A";
+  ctx.beginPath();
+  ctx.arc(T * 0.02, 0, T * 0.15, Math.PI * 0.55, Math.PI * 1.45);
+  ctx.closePath();
+  ctx.fill();
+  // 보는 쪽 (이마)
+  ctx.fillStyle = "#0E121A";
+  ctx.fillRect(T * 0.12, -T * 0.05, T * 0.05, T * 0.1);
+  ctx.restore();
+}
+
+function drawRain(ctx: CanvasRenderingContext2D, w: number, h: number, t: number) {
+  ctx.strokeStyle = "rgba(170,190,220,0.28)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  const n = Math.round((w * h) / 5200);
+  const vy = 520;
+  const vx = -140;
+  for (let i = 0; i < n; i++) {
+    const sx = hash(i, 1, 9) * (w + 60);
+    const sy = hash(i, 2, 9) * (h + 60);
+    const sp = 0.75 + hash(i, 3, 9) * 0.5;
+    const x = (((sx + vx * sp * t) % (w + 60)) + (w + 60)) % (w + 60) - 30;
+    const y = ((sy + vy * sp * t) % (h + 60)) - 30;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - 3.5 * sp, y + 13 * sp);
+  }
+  ctx.stroke();
+}
+
 /** 휴대폰 폭에 약 10.5칸이 보이는 고정 배율 */
 export function tileSizeFor(w: number): number {
   return Math.max(30, Math.min(46, Math.round(w / 10.5)));
@@ -138,12 +459,42 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
   const r0 = Math.max(0, Math.floor(-v.oy / T) - 1);
   const r1 = Math.min(game.rows - 1, Math.ceil((o.h - v.oy) / T) + 1);
 
-  for (let r = r0; r <= r1; r++)
-    for (let c = c0; c <= c1; c++) {
-      if (game.opaque(c, r)) continue;
-      ctx.fillStyle = (r + c) % 2 ? COLORS.floorA : COLORS.floorB;
-      ctx.fillRect(X(c), Y(r), T, T);
+  void r0;
+  void r1;
+  void c0;
+  void c1;
+  const scale = ctx.getTransform().a || 1;
+  const lay = groundLayer(game, T, scale);
+  {
+    // 화면에 보이는 부분만 옮겨 그려요
+    const sx = Math.max(0, -v.ox);
+    const sy = Math.max(0, -v.oy);
+    const sw = Math.min(game.cols * T - sx, o.w - Math.max(0, v.ox));
+    const sh = Math.min(game.rows * T - sy, o.h - Math.max(0, v.oy));
+    if (sw > 0 && sh > 0)
+      ctx.drawImage(lay.canvas, sx * scale, sy * scale, sw * scale, sh * scale, Math.max(0, v.ox), Math.max(0, v.oy), sw, sh);
+  }
+
+  // 빗방울 떨어지는 동그라미 (시간이 멈추면 같이 멈춰요)
+  {
+    const t = game.time;
+    ctx.strokeStyle = "rgba(170,190,220,0.22)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i < 26; i++) {
+      const life = 0.9;
+      const ph = t / life + hash(i, 0, 11);
+      const gen = Math.floor(ph);
+      const k = ph - gen;
+      const wx = c0 + hash(i, gen, 12) * (c1 - c0 + 1);
+      const wy = r0 + hash(i, gen, 13) * (r1 - r0 + 1);
+      if (game.opaque(Math.floor(wx), Math.floor(wy))) continue;
+      const rr = T * (0.05 + k * 0.22);
+      ctx.moveTo(X(wx) + rr, Y(wy));
+      ctx.ellipse(X(wx), Y(wy), rr, rr * 0.6, 0, 0, Math.PI * 2);
     }
+    ctx.stroke();
+  }
 
   // 출구
   {
@@ -151,13 +502,22 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
     const ex = X(game.exit.c);
     const ey = Y(game.exit.r);
     const pulse = 0.5 + 0.5 * Math.sin(o.now / 400);
-    ctx.fillStyle = locked ? "rgba(140,150,170,0.18)" : `rgba(94,230,181,${0.16 + pulse * 0.14})`;
-    ctx.fillRect(ex + 2, ey + 2, T - 4, T - 4);
+    if (!locked) {
+      const gr = ctx.createRadialGradient(ex + T / 2, ey + T / 2, 0, ex + T / 2, ey + T / 2, T * 1.6);
+      gr.addColorStop(0, `rgba(94,230,181,${0.22 + pulse * 0.12})`);
+      gr.addColorStop(1, "rgba(94,230,181,0)");
+      ctx.fillStyle = gr;
+      ctx.fillRect(ex - T, ey - T, T * 3, T * 3);
+    }
+    ctx.fillStyle = locked ? "#1A2030" : "rgba(94,230,181,0.18)";
+    ctx.fillRect(ex + 3, ey + 3, T - 6, T - 6);
     ctx.strokeStyle = locked ? "rgba(140,150,170,0.6)" : COLORS.player;
     ctx.lineWidth = 2;
+    ctx.setLineDash(locked ? [4, 3] : []);
     ctx.strokeRect(ex + 3, ey + 3, T - 6, T - 6);
+    ctx.setLineDash([]);
     ctx.fillStyle = locked ? "rgba(170,178,195,0.9)" : COLORS.player;
-    ctx.font = `800 ${Math.round(T * 0.32)}px ${FONT}`;
+    ctx.font = `800 ${Math.round(T * 0.3)}px ${FONT}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(locked ? "잠김" : "출구", ex + T / 2, ey + T / 2 + 1);
@@ -165,8 +525,15 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
 
   // 시야
   for (const g of game.guards) {
-    if (g.state === "dead") continue;
-    ctx.fillStyle = coneColor(g);
+    if (g.state === "dead" || g.state === "spared") continue;
+    const base = coneColor(g);
+    const { range } = game.viewOf(g);
+    const gx = X(g.pos.x);
+    const gy = Y(g.pos.y);
+    const gr = ctx.createRadialGradient(gx, gy, T * 0.3, gx, gy, range * T);
+    gr.addColorStop(0, base);
+    gr.addColorStop(1, base.replace(/[\d.]+\)$/, (m) => `${(parseFloat(m) * 0.45).toFixed(3)})`));
+    ctx.fillStyle = gr;
     drawCone(ctx, game, g, X, Y);
   }
 
@@ -184,31 +551,6 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
     ctx.lineWidth = 2;
     ctx.stroke();
   }
-
-  // 벽·상자
-  for (let r = r0; r <= r1; r++)
-    for (let c = c0; c <= c1; c++) {
-      const ch = game.tiles[r][c];
-      if (ch === "#") {
-        ctx.fillStyle = COLORS.wall;
-        ctx.fillRect(X(c), Y(r), T, T);
-        if (!game.opaque(c, r + 1)) {
-          ctx.fillStyle = COLORS.wallTop;
-          ctx.fillRect(X(c), Y(r) + T - Math.max(2, T * 0.1), T, Math.max(2, T * 0.1));
-        }
-      } else if (ch === "x") {
-        ctx.fillStyle = COLORS.crate;
-        ctx.fillRect(X(c) + 2, Y(r) + 2, T - 4, T - 4);
-        ctx.strokeStyle = COLORS.crateLine;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(X(c) + 4, Y(r) + 4);
-        ctx.lineTo(X(c) + T - 4, Y(r) + T - 4);
-        ctx.moveTo(X(c) + T - 4, Y(r) + 4);
-        ctx.lineTo(X(c) + 4, Y(r) + T - 4);
-        ctx.stroke();
-      }
-    }
 
   // 카메라 몸체
   for (const cam of game.cameras) {
@@ -275,19 +617,32 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
   for (const b of game.bodies) {
     const bx = X(b.pos.x);
     const by = Y(b.pos.y);
-    ctx.fillStyle = b.isTarget ? "#6E5A8C" : COLORS.body;
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.rotate(b.dir);
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
     ctx.beginPath();
-    ctx.ellipse(bx, by, T * 0.34, T * 0.24, b.dir, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, T * 0.4, T * 0.22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = b.isTarget ? "#4A3A66" : "#2A3242";
+    ctx.beginPath();
+    ctx.ellipse(-T * 0.04, 0, T * 0.3, T * 0.15, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // 뒤집혀 떨어진 우산
+    ctx.translate(T * 0.3, T * 0.18);
+    ctx.fillStyle = b.isTarget ? "#6E5A8C" : "#55606F";
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, T * 0.24, -0.4, Math.PI * 0.75);
+    ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = "#0E121A";
-    ctx.lineWidth = 2.5;
-    const s = T * 0.12;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(bx - s, by - s);
-    ctx.lineTo(bx + s, by + s);
-    ctx.moveTo(bx + s, by - s);
-    ctx.lineTo(bx - s, by + s);
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-T * 0.22, -T * 0.16);
     ctx.stroke();
+    ctx.restore();
     if (b.found) {
       ctx.strokeStyle = "rgba(255,93,93,0.6)";
       ctx.lineWidth = 1.5;
@@ -338,12 +693,13 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
     const gx = X(g.pos.x);
     const gy = Y(g.pos.y);
     const color = g.isTarget ? COLORS.target : g.kind === "dog" ? COLORS.dog : g.kind === "heavy" ? COLORS.heavy : COLORS.guard;
+    void color;
     if (g.state === "spared") {
-      ctx.globalAlpha = 0.55;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(gx, gy, T * 0.3, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.globalAlpha = 0.6;
+      ctx.save();
+      ctx.translate(gx, gy);
+      umbrellaPerson(ctx, T, g.dir, T * 0.2, "#3A3050", "rgba(183,140,255,0.6)", 0);
+      ctx.restore();
       ctx.globalAlpha = 1;
       label(ctx, "…", gx, gy - T * 0.6, T * 0.22, COLORS.ink);
       if (g.name) nameTag(ctx, g.name, gx, gy + T * 0.62, T);
@@ -370,36 +726,27 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
 
     ctx.save();
     ctx.translate(gx, gy);
-    ctx.rotate(g.dir);
-    ctx.fillStyle = color;
-    ctx.strokeStyle = "#0E121A";
-    ctx.lineWidth = 2;
-    if (g.kind === "dog") {
+    const hot = g.state === "alert" || g.urgent;
+    if (g.kind === "dog") drawDog(ctx, T, g.dir, game.time, hot ? COLORS.red : "#3A2614");
+    else if (g.kind === "heavy") {
+      umbrellaPerson(ctx, T, g.dir, T * 0.36, "#3E4658", hot ? COLORS.red : "#C9CED8", game.time);
+      // 앞을 막는 우산 방패
+      ctx.rotate(g.dir);
+      ctx.strokeStyle = "#C9CED8";
+      ctx.lineWidth = Math.max(3, T * 0.1);
       ctx.beginPath();
-      ctx.ellipse(0, 0, T * 0.3, T * 0.2, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(T * 0.05, 0, T * 0.4, -0.85, 0.85);
       ctx.stroke();
+      ctx.strokeStyle = "#7C8798";
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(T * 0.24, -T * 0.13, T * 0.08, 0, Math.PI * 2);
-      ctx.arc(T * 0.24, T * 0.13, T * 0.08, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#0E121A";
-      ctx.beginPath();
-      ctx.arc(T * 0.3, 0, T * 0.05, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      ctx.beginPath();
-      ctx.arc(0, 0, T * (g.kind === "heavy" ? 0.34 : 0.3), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = "#0E121A";
-      ctx.fillRect(T * 0.12, -T * 0.11, T * 0.2, T * 0.22);
-      if (g.kind === "heavy") {
-        // 앞쪽 방패
-        ctx.fillStyle = "#C9CED8";
-        ctx.fillRect(T * 0.3, -T * 0.3, T * 0.1, T * 0.6);
+      for (const a of [-0.5, 0, 0.5]) {
+        ctx.moveTo(T * 0.05 + Math.cos(a) * T * 0.35, Math.sin(a) * T * 0.35);
+        ctx.lineTo(T * 0.05 + Math.cos(a) * T * 0.45, Math.sin(a) * T * 0.45);
       }
-    }
+      ctx.stroke();
+    } else if (g.isTarget) umbrellaPerson(ctx, T, g.dir, T * 0.31, "#4A3A66", hot ? COLORS.red : COLORS.target, game.time);
+    else umbrellaPerson(ctx, T, g.dir, T * 0.31, "#5A6275", hot ? COLORS.red : COLORS.guard, game.time);
     ctx.restore();
 
     if (g.isTarget) crown(ctx, gx, gy - T * 0.42, T * 0.16);
@@ -444,23 +791,25 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
     ctx.beginPath();
     ctx.ellipse(px, py + T * 0.08, T * 0.3, T * 0.25, 0, 0, Math.PI * 2);
     ctx.fill();
+    // 발밑 민트 고리 (어디 있는지 잘 보이게)
+    ctx.strokeStyle = "rgba(94,230,181,0.45)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(px, py + T * 0.04, T * 0.36, T * 0.3, 0, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.save();
     ctx.translate(px, py);
-    ctx.rotate(pl.dir);
-    ctx.fillStyle = COLORS.player;
-    ctx.strokeStyle = "#0E121A";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, T * 0.27, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = "#2E9E7A";
-    ctx.beginPath();
-    ctx.arc(0, 0, T * 0.27, Math.PI * 0.6, Math.PI * 1.4);
-    ctx.lineTo(-T * 0.42, 0);
-    ctx.closePath();
-    ctx.fill();
+    drawPlayer(ctx, T, pl.dir, game.time, pl.path.length > 0);
     ctx.restore();
+  }
+
+  drawRain(ctx, o.w, o.h, game.time);
+  {
+    const vg = ctx.createRadialGradient(o.w / 2, o.h / 2, Math.min(o.w, o.h) * 0.35, o.w / 2, o.h / 2, Math.max(o.w, o.h) * 0.75);
+    vg.addColorStop(0, "rgba(5,7,12,0)");
+    vg.addColorStop(1, "rgba(5,7,12,0.55)");
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, o.w, o.h);
   }
 
   // 화면 밖에서 나를 의심하거나 쫓는 경비 → 가장자리 화살표
