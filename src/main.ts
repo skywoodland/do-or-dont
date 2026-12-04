@@ -1,7 +1,7 @@
 import "./style.css";
-import { Game } from "./game";
+import { Game, V } from "./game";
 import { LEVELS } from "./levels";
-import { fitView, render, View } from "./render";
+import { cameraView, render, renderMap, tileSizeFor, View } from "./render";
 import { TIPS, TipKey, markSeen, seenTips } from "./tips";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -17,6 +17,12 @@ const clockEl = $("clock");
 const toastEl = $("toast");
 const waitBtn = $("btn-wait");
 const runBtn = $("btn-run");
+const stoneBtn = $<HTMLButtonElement>("btn-stone");
+const clockBtn = $<HTMLButtonElement>("btn-clock");
+const mapView = $("mapview");
+const mapCanvas = $<HTMLCanvasElement>("map-cv");
+const mapCtx = mapCanvas.getContext("2d")!;
+const mapStage = $("map-stage");
 
 // ───────────── 진행 기록 (이 기기에만) ─────────────
 
@@ -47,6 +53,13 @@ let holdPointer: number | null = null;
 let waitHeld = false;
 let modalOpen = false;
 let flowingShown: boolean | null = null;
+/** 카메라 중심 (맵 좌표) */
+let cam: V = { x: 0, y: 0 };
+/** 누르고 있는 손가락의 화면 위치 — 화면이 움직여도 그 지점을 계속 향해요 */
+let holdAt: { x: number; y: number } | null = null;
+let aiming = false;
+let mapOpen = false;
+let itemsShown = "";
 
 // ───────────── 첫 화면 ─────────────
 
@@ -59,6 +72,12 @@ function showTitle() {
   const list = $("level-list");
   list.innerHTML = "";
   LEVELS.forEach((lv, i) => {
+    if (i === 0 || LEVELS[i - 1].chapter !== lv.chapter) {
+      const h = document.createElement("li");
+      h.className = "chapter";
+      h.textContent = lv.chapter === 1 ? "1장 · 첫 일" : "2장 · 회색 우산";
+      list.appendChild(h);
+    }
     const li = document.createElement("li");
     const locked = i + 1 > prog.unlocked;
     const s = prog.stars[lv.id] ?? 0;
@@ -72,7 +91,7 @@ function showTitle() {
   });
 }
 
-$("btn-howto").addEventListener("click", () => openTips(["move", "time", "vision", "wait", "kill"], () => {}, "게임 방법"));
+$("btn-howto").addEventListener("click", () => openTips(["move", "time", "vision", "wait", "kill", "map"], () => {}, "게임 방법"));
 
 // ───────────── 임무 시작 ─────────────
 
@@ -88,9 +107,17 @@ function startLevel(i: number, quick = false) {
   playEl.classList.remove("hidden");
   $("lv-num").textContent = String(i + 1).padStart(2, "0");
   $("lv-title").textContent = lv.title;
-  $("objective").textContent = lv.objective === "target" ? "대상을 처치하고 출구로" : "들키지 않고 출구로";
+  updateObjective();
   runBtn.classList.toggle("hidden", !lv.run);
+  const hasStone = (lv.items?.stone ?? 0) > 0 || game.pickups.some((p) => p.kind === "stone");
+  const hasClock = (lv.items?.clock ?? 0) > 0 || game.pickups.some((p) => p.kind === "clock");
+  stoneBtn.classList.toggle("hidden", !hasStone);
+  clockBtn.classList.toggle("hidden", !hasClock);
+  itemsShown = "";
+  setAiming(false);
+  closeMap();
   setRun(false);
+  cam = { ...game.player.pos };
   resize();
 
   const newTips = lv.tips.filter((k) => !seenTips().has(k));
@@ -101,6 +128,79 @@ function startLevel(i: number, quick = false) {
   if (quick) afterBrief();
   else openBrief(i, afterBrief);
 }
+
+function updateObjective() {
+  if (!game) return;
+  const total = game.targetTotal;
+  $("objective").textContent = total
+    ? game.targetsLeft
+      ? `대상 ${game.targetsLeft}/${total}명 남음 · 처치 후 출구로`
+      : "출구가 열렸어요 · 출구로"
+    : "들키지 않고 출구로";
+}
+
+function updateItems() {
+  if (!game) return;
+  const key = `${game.items.stone}|${game.items.clock}`;
+  if (key === itemsShown) return;
+  itemsShown = key;
+  $("stone-count").textContent = `× ${game.items.stone}`;
+  $("clock-count").textContent = `× ${game.items.clock}`;
+  stoneBtn.disabled = game.items.stone <= 0;
+  clockBtn.disabled = game.items.clock <= 0;
+  if (game.items.stone <= 0) setAiming(false);
+  // 주워서 처음 생긴 아이템이면 버튼을 보여 줘요
+  if (game.items.stone > 0) stoneBtn.classList.remove("hidden");
+  if (game.items.clock > 0) clockBtn.classList.remove("hidden");
+}
+
+function setAiming(on: boolean) {
+  aiming = on;
+  stoneBtn.setAttribute("aria-pressed", String(on));
+}
+
+stoneBtn.addEventListener("click", () => {
+  if (!game || modalOpen || game.items.stone <= 0) return;
+  setAiming(!aiming);
+  if (aiming) {
+    stopInput();
+    toast("던질 곳을 누르세요 (점선 원 안)");
+  }
+});
+clockBtn.addEventListener("click", () => {
+  if (!game || modalOpen) return;
+  if (game.placeClock()) {
+    setAiming(false);
+    toast("시계를 놓았어요. 5초 뒤에 울려요");
+    tipOnce("clock");
+  }
+});
+
+// ───────────── 전체 지도 ─────────────
+
+function openMap() {
+  if (!game || modalOpen) return;
+  stopInput();
+  setAiming(false);
+  mapOpen = true;
+  mapView.classList.remove("hidden");
+  sizeMap();
+}
+function closeMap() {
+  mapOpen = false;
+  mapView.classList.add("hidden");
+}
+function sizeMap() {
+  const r = mapStage.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  mapCanvas.width = Math.round(r.width * dpr);
+  mapCanvas.height = Math.round(r.height * dpr);
+  mapCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+$("btn-map").addEventListener("click", openMap);
+$("btn-map-close").addEventListener("click", closeMap);
+mapCanvas.addEventListener("click", closeMap);
+new ResizeObserver(() => mapOpen && sizeMap()).observe(mapStage);
 
 function setRun(on: boolean) {
   if (game) game.player.running = on;
@@ -118,7 +218,7 @@ $("btn-restart").addEventListener("click", () => startLevel(levelIndex, true));
 $("btn-help").addEventListener("click", () => {
   if (!game) return;
   const seen = seenTips();
-  const order: TipKey[] = ["move", "time", "vision", "wait", "suspect", "alert", "kill", "run", "target", "body"];
+  const order: TipKey[] = ["move", "time", "vision", "wait", "map", "suspect", "alert", "kill", "run", "stone", "clock", "target", "body"];
   const keys = order.filter((k) => seen.has(k) || game!.level.tips.includes(k));
   stopInput();
   openTips(keys, () => {}, "도움말");
@@ -229,7 +329,8 @@ function showFail() {
     <h2 class="fail-title">들켰어요</h2>
     <ul>
       <li>${game.lostReason}.</li>
-      <li>멈춘 동안 점선(경비가 다니는 길)을 보고, [기다리기]로 때를 기다려 보세요.</li>
+      <li>멈춘 동안 경비가 어디로 도는지 지켜보고, [기다리기]로 때를 기다려 보세요.</li>
+      <li>돌멩이·시계로 경비를 다른 곳으로 보낼 수 있어요.</li>
       <li>'!'가 뜨면 곧장 벽 뒤로 숨으면 살 수 있어요.</li>
     </ul>
     <div class="btns">
@@ -255,12 +356,13 @@ function toast(msg: string) {
 function stopInput() {
   holding = false;
   holdPointer = null;
+  holdAt = null;
   waitHeld = false;
   waitBtn.classList.remove("on");
   game?.clearDest();
 }
 
-function toWorld(e: PointerEvent) {
+function toWorld(e: { clientX: number; clientY: number }) {
   const rect = canvas.getBoundingClientRect();
   return {
     x: (e.clientX - rect.left - view.ox) / view.tile,
@@ -269,16 +371,25 @@ function toWorld(e: PointerEvent) {
 }
 
 canvas.addEventListener("pointerdown", (e) => {
-  if (!game || modalOpen || game.status !== "play") return;
+  if (!game || modalOpen || mapOpen || game.status !== "play") return;
   const p = toWorld(e);
+  if (aiming) {
+    if (game.throwStone(p)) {
+      setAiming(false);
+      toast("돌멩이가 떨어진 곳에서 소리가 나요");
+    } else toast("닿지 않는 곳이에요 (점선 원 밖이거나 벽 너머)");
+    return;
+  }
   if (game.tryKillAt(p)) return;
   holding = true;
   holdPointer = e.pointerId;
+  holdAt = { x: e.clientX, y: e.clientY };
   canvas.setPointerCapture(e.pointerId);
   game.setDest({ c: Math.floor(p.x), r: Math.floor(p.y) });
 });
 canvas.addEventListener("pointermove", (e) => {
   if (!game || !holding || e.pointerId !== holdPointer) return;
+  holdAt = { x: e.clientX, y: e.clientY };
   const p = toWorld(e);
   game.setDest({ c: Math.floor(p.x), r: Math.floor(p.y) });
 });
@@ -286,13 +397,14 @@ const release = (e: PointerEvent) => {
   if (e.pointerId !== holdPointer) return;
   holding = false;
   holdPointer = null;
+  holdAt = null;
   game?.clearDest();
 };
 canvas.addEventListener("pointerup", release);
 canvas.addEventListener("pointercancel", release);
 
 waitBtn.addEventListener("pointerdown", (e) => {
-  if (!game || modalOpen) return;
+  if (!game || modalOpen || mapOpen) return;
   waitHeld = true;
   waitBtn.classList.add("on");
   waitBtn.setPointerCapture(e.pointerId);
@@ -308,6 +420,8 @@ waitBtn.addEventListener("contextmenu", (e) => e.preventDefault());
 // PC: 스페이스 = 기다리기, R = 다시
 window.addEventListener("keydown", (e) => {
   if (!game || modalOpen) return;
+  if (e.key === "m" || e.key === "M") return mapOpen ? closeMap() : openMap();
+  if (mapOpen) return;
   if (e.code === "Space") {
     e.preventDefault();
     waitHeld = true;
@@ -329,7 +443,7 @@ function resize() {
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (game) view = fitView(game, cssW, cssH);
+  if (game) view = cameraView(game, cam, cssW, cssH, tileSizeFor(cssW));
 }
 new ResizeObserver(resize).observe(stage);
 
@@ -342,7 +456,12 @@ function frame(now: number) {
 
   if (game && !playEl.classList.contains("hidden")) {
     let flowing = false;
-    if (!modalOpen && game.status === "play") {
+    // 화면이 움직여도 손가락이 가리키는 곳을 계속 향해요 (오른쪽을 누르고 있으면 오른쪽으로 쭉)
+    if (holding && holdAt && !modalOpen && !mapOpen) {
+      const p = toWorld({ clientX: holdAt.x, clientY: holdAt.y });
+      game.setDest({ c: Math.floor(p.x), r: Math.floor(p.y) });
+    }
+    if (!modalOpen && !mapOpen && game.status === "play") {
       flowing = waitHeld || (holding && game.player.path.length > 0);
       if (flowing) {
         let left = dt;
@@ -360,7 +479,20 @@ function frame(now: number) {
       clockEl.className = `clock ${flowing ? "flow" : "stop"}`;
       clockEl.textContent = flowing ? "▶ 시간 흐름" : "❚❚ 시간 멈춤";
     }
-    render(ctx, game, view, { flowing, now, w: cssW, h: cssH });
+    // 카메라: 나를 부드럽게 따라가고, 가는 쪽을 조금 더 보여 줘요
+    const pl = game.player;
+    const ahead = pl.path.length ? 1.4 : 0;
+    const tx = pl.pos.x + Math.cos(pl.dir) * ahead;
+    const ty = pl.pos.y + Math.sin(pl.dir) * ahead;
+    const k = 1 - Math.exp(-dt * 5);
+    cam = { x: cam.x + (tx - cam.x) * k, y: cam.y + (ty - cam.y) * k };
+    view = cameraView(game, cam, cssW, cssH, tileSizeFor(cssW));
+    updateItems();
+    render(ctx, game, view, { flowing, now, w: cssW, h: cssH, aiming });
+    if (mapOpen) {
+      const r = mapStage.getBoundingClientRect();
+      renderMap(mapCtx, game, r.width, r.height, now);
+    }
   }
   requestAnimationFrame(frame);
 }
@@ -371,7 +503,12 @@ function handleEvents() {
   game.events = [];
   if (evs.has("lost")) return showFail();
   if (evs.has("won")) return showResult();
-  if (evs.has("targetDown")) toast("대상 처치. 이제 출구가 열렸어요");
+  if (evs.has("targetDown") || evs.has("kill")) updateObjective();
+  if (evs.has("targetDown")) toast(game.targetsLeft ? `대상 처치. ${game.targetsLeft}명 남았어요` : "대상을 모두 처치했어요. 출구가 열렸어요");
+  if (evs.has("pickupStone")) toast("돌멩이를 주웠어요");
+  if (evs.has("pickupClock")) toast("알람 시계를 주웠어요");
+  if (evs.has("pickupStone") && tipOnce("stone")) return;
+  if (evs.has("pickupClock") && tipOnce("clock")) return;
   if (evs.has("exitLocked")) toast("대상을 먼저 처치해야 출구가 열려요");
   if (evs.has("bodyFound")) {
     if (!tipOnce("body")) toast("쓰러진 경비가 발견됐어요. 모두 경계해요");
@@ -385,6 +522,9 @@ showTitle();
 // 시험용: 주소 끝에 ?lv=2 를 붙이면 그 임무로 바로 들어가요
 {
   const lv = Number(new URLSearchParams(location.search).get("lv"));
-  if (lv >= 1 && lv <= LEVELS.length) startLevel(lv - 1, true);
+  if (lv >= 1 && lv <= LEVELS.length) {
+    startLevel(lv - 1, true);
+    if (new URLSearchParams(location.search).has("map")) openMap();
+  }
 }
 requestAnimationFrame(frame);

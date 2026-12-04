@@ -35,8 +35,18 @@ export const TUNE = {
   killDist: 1.1,
   /** 적이 바라보는 방향에서 이 각도 밖이면 옆·뒤 */
   killAngle: rad(63),
-  runNoise: 3.6,
+  /** '?'가 가득 차는 시간 = suspectBase + suspectFar × (거리/시야) 초 */
+  suspectBase: 0.12,
+  suspectFar: 0.4,
+  runNoise: 6,
   runNoiseEvery: 0.35,
+  /** 돌멩이: 던질 수 있는 거리·소리 범위 */
+  throwRange: 6,
+  stoneNoise: 5,
+  /** 알람 시계: 놓은 뒤 울리기까지·울리는 시간·소리 범위 */
+  clockDelay: 5,
+  clockRing: 2,
+  clockNoise: 6.5,
   killNoise: 1.8,
   searchTime: 3.5,
   noiseLife: 0.8,
@@ -97,8 +107,24 @@ export type GameEvent =
   | "exitLocked"
   | "kill"
   | "targetDown"
+  | "pickupStone"
+  | "pickupClock"
+  | "clockRing"
   | "lost"
   | "won";
+
+export type ItemKind = "stone" | "clock";
+export interface Pickup {
+  pos: V;
+  kind: ItemKind;
+  taken: boolean;
+}
+export interface Clock {
+  pos: V;
+  left: number;
+  ringing: number;
+  noiseT: number;
+}
 
 const OPAQUE = new Set(["#", "x"]);
 
@@ -117,6 +143,13 @@ export class Game {
   lostReason = "";
   stats = { alerts: 0, kills: 0, bodiesFound: 0 };
   events: GameEvent[] = [];
+  items = { stone: 0, clock: 0 };
+  pickups: Pickup[] = [];
+  clocks: Clock[] = [];
+  /** 떨어진 돌멩이 자국 */
+  stones: V[] = [];
+  readonly speedMul: number;
+  readonly targetTotal: number;
   private onExit = false;
 
   constructor(level: LevelDef) {
@@ -135,10 +168,17 @@ export class Game {
           exit = { c, r };
           return ".";
         }
+        if (ch === "o" || ch === "a") {
+          this.pickups.push({ pos: center({ c, r }), kind: ch === "o" ? "stone" : "clock", taken: false });
+          return ".";
+        }
         return ch;
       }),
     );
     this.exit = exit;
+    this.items = { stone: level.items?.stone ?? 0, clock: level.items?.clock ?? 0 };
+    this.speedMul = level.guardSpeed ?? 1;
+    this.targetTotal = level.guards.filter((g) => g.target).length;
     this.player = { pos: center(start), dir: -Math.PI / 2, path: [], dest: null, running: false, noiseT: 0 };
 
     level.guards.forEach((def, i) => {
@@ -314,6 +354,13 @@ export class Game {
     if (!this.walkable(t.c, t.r)) return;
     const d = this.player.dest;
     if (d && d.c === t.c && d.r === t.r && this.player.path.length) return;
+    // 이미 그 칸 가운데에 서 있으면 움직이지 않아요 (시간도 흐르지 않게)
+    const here = { x: t.c + 0.5, y: t.r + 0.5 };
+    if (dist(this.player.pos, here) < 0.05) {
+      this.player.dest = t;
+      this.player.path = [];
+      return;
+    }
     this.player.dest = t;
     this.player.path = this.findPath(this.player.pos, t);
   }
@@ -325,6 +372,36 @@ export class Game {
 
   get targetAlive(): boolean {
     return this.guards.some((g) => g.isTarget && g.state !== "dead");
+  }
+
+  get targetsLeft(): number {
+    return this.guards.filter((g) => g.isTarget && g.state !== "dead").length;
+  }
+
+  // ───────────── 아이템 ─────────────
+
+  /** 돌멩이를 던질 수 있는 곳인지 (닿는 거리 · 벽 너머 아님) */
+  canThrowAt(pt: V): boolean {
+    if (this.items.stone <= 0) return false;
+    if (!this.walkable(Math.floor(pt.x), Math.floor(pt.y))) return false;
+    if (dist(this.player.pos, pt) > TUNE.throwRange) return false;
+    return this.los(this.player.pos, pt);
+  }
+
+  throwStone(pt: V): boolean {
+    if (this.status !== "play" || !this.canThrowAt(pt)) return false;
+    this.items.stone--;
+    this.stones.push({ ...pt });
+    this.player.dir = angleTo(this.player.pos, pt);
+    this.addNoise(pt, TUNE.stoneNoise);
+    return true;
+  }
+
+  placeClock(): boolean {
+    if (this.status !== "play" || this.items.clock <= 0) return false;
+    this.items.clock--;
+    this.clocks.push({ pos: { ...this.player.pos }, left: TUNE.clockDelay, ringing: 0, noiseT: 0 });
+    return true;
   }
 
   // ───────────── 적 ─────────────
@@ -417,7 +494,7 @@ export class Game {
 
   /** 경로를 따라 움직이고, 도착하면 true */
   private moveAlong(g: Guard, speed: number, dt: number): { arrived: boolean; dir: number | null } {
-    let left = speed * dt;
+    let left = speed * this.speedMul * dt;
     let dir: number | null = null;
     while (left > 1e-6 && g.path.length) {
       const t = g.path[0];
@@ -461,7 +538,7 @@ export class Game {
       } else {
         const { range } = this.viewOf(g);
         const speed = g.wary ? 2 : 1;
-        g.suspicion = Math.min(1, g.suspicion + (dt * speed) / (0.3 + 1.0 * (d / range)));
+        g.suspicion = Math.min(1, g.suspicion + (dt * speed) / (TUNE.suspectBase + TUNE.suspectFar * (d / range)));
         if (g.state !== "suspect") {
           g.state = "suspect";
           g.path = [];
@@ -613,11 +690,39 @@ export class Game {
       }
     }
 
+    // 아이템 줍기
+    for (const it of this.pickups) {
+      if (it.taken || dist(it.pos, pl.pos) > 0.45) continue;
+      it.taken = true;
+      this.items[it.kind]++;
+      this.events.push(it.kind === "stone" ? "pickupStone" : "pickupClock");
+    }
+
+    // 알람 시계
+    for (const c of this.clocks) {
+      if (c.left > 0) {
+        c.left -= dt;
+        if (c.left <= 0) {
+          c.ringing = TUNE.clockRing;
+          c.noiseT = 0;
+          this.events.push("clockRing");
+        }
+      } else if (c.ringing > 0) {
+        c.noiseT -= dt;
+        if (c.noiseT <= 0) {
+          c.noiseT = 0.5;
+          this.addNoise(c.pos, TUNE.clockNoise);
+        }
+        c.ringing -= dt;
+      }
+    }
+    this.clocks = this.clocks.filter((c) => c.left > 0 || c.ringing > 0);
+
     // 출구
     const pt = this.tileOf(pl.pos);
     const atExit = pt.c === this.exit.c && pt.r === this.exit.r;
     if (atExit && !this.onExit) {
-      if (this.level.objective === "target" && this.targetAlive) this.events.push("exitLocked");
+      if (this.targetAlive) this.events.push("exitLocked");
       else {
         this.status = "won";
         this.events.push("won");

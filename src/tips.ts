@@ -12,7 +12,10 @@ export type TipKey =
   | "kill"
   | "run"
   | "target"
-  | "body";
+  | "body"
+  | "map"
+  | "stone"
+  | "clock";
 
 export interface Tip {
   title: string;
@@ -30,6 +33,8 @@ const C = {
   red: "#FF5D5D",
   exit: "#5EE6B5",
   ink: "#E9EDF5",
+  stone: "#C9CED8",
+  clock: "#6FB6FF",
 };
 
 const frame = (inner: string) =>
@@ -67,9 +72,9 @@ export const TIPS: Record<TipKey, Tip> = {
   },
   vision: {
     title: "노란 부채꼴은 경비의 시야예요",
-    lines: ["부채꼴 안에 들어가면 들켜요.", "벽 뒤는 보지 못해요. 시야도 벽에서 잘려요.", "옅은 점선은 경비가 늘 다니는 길이에요."],
+    lines: ["부채꼴 안에 들어가면 들켜요.", "벽 뒤는 보지 못해요. 시야도 벽에서 잘려요.", "경비는 정해진 길을 되풀이해요. 멈춘 동안 잘 지켜보세요."],
     svg: frame(
-      `<path d="M40 60 L170 20 L170 104 Z" fill="${C.cone}"/><path d="M118 44 L170 33 L170 120 L118 120 Z" fill="${C.floor}"/><rect x="118" y="44" width="22" height="58" fill="${C.wall}"/>${guard(40, 60, 0)}${player(160, 78)}<path d="M40 100 H110" stroke="${C.guard}" stroke-opacity=".5" stroke-width="2" stroke-dasharray="4 6"/>`,
+      `<path d="M40 60 L170 20 L170 104 Z" fill="${C.cone}"/><path d="M118 44 L170 33 L170 120 L118 120 Z" fill="${C.floor}"/><rect x="118" y="44" width="22" height="58" fill="${C.wall}"/>${guard(40, 60, 0)}${player(160, 78)}`,
     ),
   },
   wait: {
@@ -119,6 +124,27 @@ export const TIPS: Record<TipKey, Tip> = {
     lines: ["다른 경비가 쓰러진 경비를 보면 그곳으로 달려가요.", "그 뒤로는 모든 경비의 시야가 넓어지고 더 빨리 알아채요.", "아무도 보지 않을 때 처치하세요."],
     svg: frame(
       `<g transform="translate(70 70)"><circle r="11" fill="#55606F"/><path d="M-6 -6 L6 6 M6 -6 L-6 6" stroke="#0E121A" stroke-width="3"/></g>${cone(170, 60, 180, 80, 44)}${guard(170, 60, 180)}<circle cx="170" cy="28" r="12" fill="${C.red}"/><text x="170" y="34" text-anchor="middle" fill="#0E121A" font-size="16" font-weight="900" font-family="sans-serif">!</text>`,
+    ),
+  },
+  map: {
+    title: "[지도]로 전체를 봐요",
+    lines: ["화면은 나를 따라 움직여요. 맵 전체는 위쪽 [지도] 버튼으로 봐요.", "지도를 여는 동안 시간은 멈춰요. 나·경비·대상·아이템·출구가 지금 있는 곳에 보여요.", "경비가 다니는 길은 지도에 나오지 않아요. 직접 지켜보세요."],
+    svg: frame(
+      `<rect x="40" y="16" width="160" height="88" rx="8" fill="#0E121A" stroke="${C.wall}" stroke-width="2"/><rect x="58" y="30" width="40" height="30" fill="${C.wall}"/><rect x="132" y="56" width="50" height="30" fill="${C.wall}"/><circle cx="72" cy="86" r="6" fill="${C.player}"/><circle cx="120" cy="40" r="5" fill="${C.guard}"/><circle cx="160" cy="36" r="5" fill="${C.guard}"/><circle cx="110" cy="76" r="6" fill="${C.target}"/><circle cx="186" cy="28" r="4" fill="${C.clock}"/>`,
+    ),
+  },
+  stone: {
+    title: "돌멩이로 시선을 끌어요",
+    lines: ["아래 [돌멩이]를 누르고, 던질 곳을 눌러요. 점선 원 안, 벽 너머가 아닌 곳에 던질 수 있어요.", "떨어진 곳에서 소리가 나고, 근처 경비가 확인하러 가요.", "바닥의 돌멩이를 밟으면 주워요."],
+    svg: frame(
+      `${player(50, 80)}<path d="M50 80 Q110 10 170 70" fill="none" stroke="${C.stone}" stroke-width="2" stroke-dasharray="4 6"/><circle cx="170" cy="70" r="6" fill="${C.stone}"/><circle cx="170" cy="70" r="24" fill="none" stroke="${C.ink}" stroke-opacity=".4" stroke-width="2"/>${guard(205, 40, 135)}<text x="205" y="22" text-anchor="middle" fill="${C.guard}" font-size="16" font-weight="800" font-family="sans-serif">?</text>`,
+    ),
+  },
+  clock: {
+    title: "알람 시계는 5초 뒤에 울려요",
+    lines: ["아래 [시계]를 누르면 내 자리에 놓여요.", "5초 뒤 2초 동안 크게 울려서 경비와 대상을 불러요.", "놓고 반대쪽으로 움직이면 길이 열려요. 바닥의 시계를 밟으면 주워요."],
+    svg: frame(
+      `<g transform="translate(70 62)"><circle r="20" fill="${C.clock}"/><circle r="14" fill="#0E121A"/><text y="6" text-anchor="middle" fill="${C.clock}" font-size="16" font-weight="900" font-family="sans-serif">5</text></g><circle cx="70" cy="62" r="40" fill="none" stroke="${C.clock}" stroke-opacity=".4" stroke-width="2"/>${guard(150, 50, 180)}${guard(190, 80, 200)}${player(200, 22)}`,
     ),
   },
 };
