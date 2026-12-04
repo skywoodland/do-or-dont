@@ -1,0 +1,16 @@
+{
+  "name": "do-or-dont",
+  "private": true,
+  "version": "0.1.0",
+  "description": "할래말래 (Do or Don't) — 내가 움직일 때만 시간이 흐르는 1인 잠입 게임",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "vite": "^6.0.0"
+  }
+}

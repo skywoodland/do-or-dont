@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0E121A" />
+    <title>할래말래 · Do or Don't</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- 첫 화면 -->
+      <section id="title" class="screen">
+        <div class="logo">
+          <h1>할래말래</h1>
+          <p class="en">DO OR DON'T</p>
+          <p class="tag">네가 움직일 때만 흐르는 밤</p>
+        </div>
+        <ol id="level-list" class="levels"></ol>
+        <button id="btn-howto" class="ghost">게임 방법 다시 보기</button>
+        <p class="ver">시험판 0.1</p>
+      </section>
+
+      <!-- 플레이 화면 -->
+      <section id="play" class="screen hidden">
+        <header class="top">
+          <button id="btn-menu" class="icon" aria-label="임무 목록">‹</button>
+          <div class="lv"><span id="lv-num" class="num">01</span><b id="lv-title"></b></div>
+          <button id="btn-help" class="icon" aria-label="도움말">?</button>
+          <button id="btn-restart" class="icon" aria-label="다시 하기">↺</button>
+        </header>
+        <div class="status">
+          <span id="clock" class="clock stop">❚❚ 시간 멈춤</span>
+          <span id="objective" class="objective"></span>
+        </div>
+        <div id="stage">
+          <canvas id="cv"></canvas>
+          <div id="toast" class="toast"></div>
+        </div>
+        <footer class="bottom">
+          <button id="btn-wait" class="wait">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+            <span>기다리기</span><small>누르고 있기</small>
+          </button>
+          <button id="btn-run" class="run hidden" aria-pressed="false">
+            <span>달리기</span><small id="run-state">꺼짐</small>
+          </button>
+        </footer>
+      </section>
+
+      <!-- 아래에서 올라오는 창 -->
+      <div id="modal" class="modal hidden">
+        <div id="sheet" class="sheet"></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
