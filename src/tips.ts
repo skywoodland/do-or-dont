@@ -105,9 +105,9 @@ export const TIPS: Record<TipKey, Tip> = {
   },
   kill: {
     title: "등 뒤나 옆에서 처치해요",
-    lines: ["경비의 등 뒤나 옆에 바짝 붙으면 경비 둘레에 빨간 고리가 떠요.", "그때 경비를 누르면 조용히 처치해요.", "정면에서는 안 돼요."],
+    lines: ["경비의 등 뒤나 옆에 바짝 붙으면 경비 둘레에 주황 고리가 떠요.", "그때 오른쪽 아래 [처치] 버튼이 켜져요. 누르면 조용히 처치해요 (경비를 눌러도 돼요).", "정면에서는 안 돼요."],
     svg: frame(
-      `${cone(130, 60, 0, 90)}${guard(130, 60, 0)}<circle cx="130" cy="60" r="20" fill="none" stroke="${C.red}" stroke-width="3" stroke-dasharray="5 5"/>${player(98, 60)}<path d="M40 60 H80" stroke="${C.player}" stroke-width="3" stroke-dasharray="2 8" stroke-linecap="round"/>`,
+      `${cone(130, 60, 0, 90)}${guard(130, 60, 0)}<circle cx="130" cy="60" r="20" fill="none" stroke="#FF8A3D" stroke-width="3" stroke-dasharray="5 5"/>${player(98, 60)}<path d="M40 60 H80" stroke="${C.player}" stroke-width="3" stroke-dasharray="2 8" stroke-linecap="round"/>`,
     ),
   },
   run: {

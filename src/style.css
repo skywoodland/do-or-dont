@@ -816,3 +816,37 @@ button:active {
 .joy-setup .btns {
   margin-top: 12px;
 }
+
+/* 처치 버튼 */
+.kill-btn {
+  position: absolute;
+  z-index: 3;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  font-size: 12px;
+  font-weight: 800;
+  color: rgba(233, 237, 245, calc(var(--joy-a, 0.5) * 0.8));
+  background: rgba(233, 237, 245, calc(var(--joy-a, 0.5) * 0.12));
+  border: 2px solid rgba(233, 237, 245, calc(var(--joy-a, 0.5) * 0.45));
+  touch-action: none;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.kill-btn.on {
+  color: #1a0a02;
+  background: rgba(255, 138, 61, calc(0.55 + var(--joy-a, 0.5) * 0.4));
+  border-color: #ff8a3d;
+  animation: kill-pulse 0.7s ease-in-out infinite;
+}
+@keyframes kill-pulse {
+  50% {
+    box-shadow: 0 0 0 9px rgba(255, 138, 61, 0.22);
+  }
+}
+.kill-btn.editing {
+  border: 2px dashed var(--mint);
+  animation: joy-pulse 1.2s ease-in-out infinite;
+}

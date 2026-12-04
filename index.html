@@ -43,9 +43,13 @@
         <div id="stage">
           <canvas id="cv"></canvas>
           <div id="joy" class="joy hidden" aria-label="이동 조이스틱"><div class="joy-knob"></div></div>
+          <button id="btn-kill" class="kill-btn" aria-label="처치">
+            <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M14.5 3.5l6 6-9 9-3-3z" fill="currentColor" opacity="0.9"/><path d="M8.5 15.5l-3 3M5 16l3 3M4 20l1.5-1.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+            <span>처치</span>
+          </button>
           <div id="joy-setup" class="joy-setup hidden">
             <b>조작 설정</b>
-            <p id="joy-hint">조이스틱을 끌어서 손에 편한 자리로 옮겨요.</p>
+            <p id="joy-hint">조이스틱과 [처치] 버튼을 끌어서 손에 편한 자리로 옮겨요.</p>
             <div class="seg" id="joy-mode">
               <button data-mode="joystick">조이스틱</button>
               <button data-mode="tap">누른 곳으로 가기</button>

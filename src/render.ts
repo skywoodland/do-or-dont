@@ -27,6 +27,8 @@ export const COLORS = {
   dog: "#B07A4A",
   heavy: "#7C8798",
   camera: "#8FA3BF",
+  /** 처치할 수 있을 때의 고리와 [처치] 버튼 */
+  kill: "#FF8A3D",
 };
 
 const FONT = "Pretendard, system-ui, sans-serif";
@@ -711,7 +713,7 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
       ctx.save();
       ctx.setLineDash([5, 4]);
       ctx.lineDashOffset = -o.now / 60;
-      ctx.strokeStyle = COLORS.red;
+      ctx.strokeStyle = COLORS.kill;
       ctx.lineWidth = 2.5 + pulse;
       ctx.beginPath();
       ctx.arc(gx, gy, T * 0.58, 0, Math.PI * 2);

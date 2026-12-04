@@ -69,9 +69,10 @@ let lastPos: V = { x: 0, y: 0 };
 
 // ───────────── 조작 설정 (이 기기에만) ─────────────
 
-type Controls = { mode: "joystick" | "tap"; x: number; y: number; size: number; alpha: number; set: boolean };
+/** x·y: 조이스틱 가운데, kx·ky: [처치] 버튼 가운데 (화면 비율) */
+type Controls = { mode: "joystick" | "tap"; x: number; y: number; kx: number; ky: number; size: number; alpha: number; set: boolean };
 const CONTROLS_KEY = "do-or-dont:controls:v1";
-const DEFAULT_CONTROLS: Controls = { mode: "joystick", x: 0.24, y: 0.8, size: 58, alpha: 0.5, set: false };
+const DEFAULT_CONTROLS: Controls = { mode: "joystick", x: 0.24, y: 0.8, kx: 0.8, ky: 0.82, size: 58, alpha: 0.5, set: false };
 function loadControls(): Controls {
   try {
     const c = JSON.parse(localStorage.getItem(CONTROLS_KEY) ?? "");
@@ -88,6 +89,8 @@ let joyDir: V | null = null;
 let joyPointer: number | null = null;
 const joyEl = $("joy");
 const joyKnob = joyEl.querySelector<HTMLElement>(".joy-knob")!;
+const killBtn = $<HTMLButtonElement>("btn-kill");
+let killShown = false;
 let aiming = false;
 let mapOpen = false;
 let itemsShown = "";
@@ -572,6 +575,7 @@ window.addEventListener("keydown", (e) => {
     waitHeld = true;
     waitBtn.classList.add("on");
   } else if (e.key === "r" || e.key === "R") startLevel(levelIndex, true);
+  else if (e.code === "KeyE") killNow();
 });
 window.addEventListener("keyup", (e) => {
   if (e.code === "Space") waitUp();
@@ -616,6 +620,13 @@ window.addEventListener("blur", stopInput);
 // ───────────── 조이스틱 ─────────────
 
 function placeJoy() {
+  const ks = Math.round(controls.size * 0.8);
+  const kx = Math.min(cssW - ks - 6, Math.max(ks + 6, controls.kx * cssW));
+  const ky = Math.min(cssH - ks - 6, Math.max(ks + 6, controls.ky * cssH));
+  killBtn.style.width = killBtn.style.height = `${ks * 2}px`;
+  killBtn.style.left = `${kx - ks}px`;
+  killBtn.style.top = `${ky - ks}px`;
+  killBtn.style.setProperty("--joy-a", String(controls.alpha));
   const show = controls.mode === "joystick" || setupOpen;
   joyEl.classList.toggle("hidden", controls.mode !== "joystick");
   if (!show) return;
@@ -693,6 +704,45 @@ joyEl.addEventListener("pointerup", joyUp);
 joyEl.addEventListener("pointercancel", joyUp);
 joyEl.addEventListener("contextmenu", (e) => e.preventDefault());
 
+let killDrag: { px: number; py: number; x: number; y: number } | null = null;
+killBtn.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  if (setupOpen) {
+    killBtn.setPointerCapture(e.pointerId);
+    killDrag = { px: e.clientX, py: e.clientY, x: controls.kx, y: controls.ky };
+    return;
+  }
+  killNow();
+});
+function killNow() {
+  if (!game || modalOpen || mapOpen || setupOpen || game.status !== "play") return;
+  // 가장 가까운 처치할 수 있는 경비
+  const p = game.player.pos;
+  const g = game.guards
+    .filter((x) => game!.killable(x))
+    .sort((a, b) => Math.hypot(a.pos.x - p.x, a.pos.y - p.y) - Math.hypot(b.pos.x - p.x, b.pos.y - p.y))[0];
+  if (!g) return;
+  if (g.choice) openChoice(g);
+  else game.tryKillAt(g.pos);
+}
+killBtn.addEventListener("pointermove", (e) => {
+  if (!setupOpen || !killDrag) return;
+  controls.kx = Math.min(0.95, Math.max(0.05, killDrag.x + (e.clientX - killDrag.px) / cssW));
+  controls.ky = Math.min(0.95, Math.max(0.05, killDrag.y + (e.clientY - killDrag.py) / cssH));
+  placeJoy();
+});
+const killUp = () => {
+  if (!setupOpen || !killDrag) return;
+  killDrag = null;
+  const c = killBtn.getBoundingClientRect();
+  const st = stage.getBoundingClientRect();
+  controls.kx = (c.left + c.width / 2 - st.left) / cssW;
+  controls.ky = (c.top + c.height / 2 - st.top) / cssH;
+};
+killBtn.addEventListener("pointerup", killUp);
+killBtn.addEventListener("pointercancel", killUp);
+killBtn.addEventListener("contextmenu", (e) => e.preventDefault());
+
 // ───────────── 조작 설정 창 ─────────────
 
 const setupEl = $("joy-setup");
@@ -705,11 +755,12 @@ function drawSetup() {
   $("joy-sliders").classList.toggle("hidden", controls.mode !== "joystick");
   $("joy-hint").textContent =
     controls.mode === "joystick"
-      ? "조이스틱을 끌어서 손에 편한 자리로 옮겨요."
-      : "가고 싶은 곳을 누르고 있으면 그쪽으로 걸어가요. 화면 가장자리를 누르고 있으면 쭉 가요.";
+      ? "조이스틱과 [처치] 버튼을 끌어서 손에 편한 자리로 옮겨요. [처치]는 경비 옆·뒤에 붙어 주황 고리가 뜰 때만 켜져요."
+      : "가고 싶은 곳을 누르고 있으면 그쪽으로 걸어가요. [처치] 버튼은 끌어서 옮길 수 있어요.";
   sizeIn.value = String(controls.size);
   alphaIn.value = String(Math.round(controls.alpha * 100));
   joyEl.classList.toggle("editing", controls.mode === "joystick");
+  killBtn.classList.add("editing");
   placeJoy();
 }
 
@@ -746,6 +797,7 @@ $("joy-done").addEventListener("click", () => {
   setupOpen = false;
   setupEl.classList.add("hidden");
   joyEl.classList.remove("editing");
+  killBtn.classList.remove("editing");
   placeJoy();
   setupDone();
 });
@@ -792,6 +844,11 @@ function frame(now: number) {
       const cand = !modalOpen && game.status === "play" ? game.choiceCandidate() : null;
       if (cand) openChoice(cand);
       if (!modalOpen && game.status === "play" && game.anyKillable()) tipOnce("kill");
+    }
+    const canKill = !busy && game.status === "play" && game.anyKillable();
+    if (canKill !== killShown) {
+      killShown = canKill;
+      killBtn.classList.toggle("on", canKill);
     }
     if (flowing !== flowingShown) {
       flowingShown = flowing;
