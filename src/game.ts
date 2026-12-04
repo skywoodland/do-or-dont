@@ -168,7 +168,7 @@ export class Game {
   readonly rows: number;
   readonly tiles: string[][];
   readonly exit: Tile;
-  player: { pos: V; dir: number; path: V[]; dest: Tile | null; running: boolean; noiseT: number };
+  player: { pos: V; dir: number; path: V[]; dest: Tile | null; destPt: V | null; running: boolean; noiseT: number };
   guards: Guard[] = [];
   bodies: Body[] = [];
   noises: Noise[] = [];
@@ -218,7 +218,7 @@ export class Game {
     this.speedMul = level.guardSpeed ?? 1;
     const guardDefs = level.guards.filter((g) => ok(g.if));
     this.targetTotal = guardDefs.filter((g) => g.target).length;
-    this.player = { pos: center(start), dir: -Math.PI / 2, path: [], dest: null, running: false, noiseT: 0 };
+    this.player = { pos: center(start), dir: -Math.PI / 2, path: [], dest: null, destPt: null, running: false, noiseT: 0 };
 
     guardDefs.forEach((def, i) => {
       const route: Waypoint[] = def.route.map(([c, r], k) => ({
@@ -439,8 +439,42 @@ export class Game {
     this.player.path = this.findPath(this.player.pos, t);
   }
 
+  /**
+   * 누른 정확한 지점으로 (칸 가운데로 꺾지 않게). 벽 옆이면 몸이 닿지 않게 조금 띄워요.
+   * 목적지가 조금(0.2칸 안)만 바뀌면 길을 다시 찾지 않아 흔들리지 않아요.
+   */
+  setDestPoint(p: V) {
+    if (this.status !== "play") return;
+    const t = this.tileOf(p);
+    if (!this.walkable(t.c, t.r)) return;
+    const m = 0.3;
+    const lo = (open: boolean) => (open ? 0.02 : m);
+    const x = Math.min(t.c + 1 - lo(this.walkable(t.c + 1, t.r)), Math.max(t.c + lo(this.walkable(t.c - 1, t.r)), p.x));
+    const y = Math.min(t.r + 1 - lo(this.walkable(t.c, t.r + 1)), Math.max(t.r + lo(this.walkable(t.c, t.r - 1)), p.y));
+    const pt = { x, y };
+    const pl = this.player;
+    if (pl.destPt && pl.path.length && dist(pl.destPt, pt) < 0.2) return;
+    pl.dest = t;
+    pl.destPt = pt;
+    if (dist(pl.pos, pt) < 0.05) {
+      pl.path = [];
+      return;
+    }
+    const path = this.findPath(pl.pos, t);
+    if (!path.length) {
+      pl.path = [];
+      return;
+    }
+    // 마지막 칸 가운데 대신 누른 지점으로 (곧게 갈 수 있으면 가운데를 건너뛰어요)
+    const before = path.length >= 2 ? path[path.length - 2] : pl.pos;
+    if (this.lineWalkable(before, pt)) path[path.length - 1] = pt;
+    else path.push(pt);
+    pl.path = path;
+  }
+
   clearDest() {
     this.player.dest = null;
+    this.player.destPt = null;
     this.player.path = [];
   }
 

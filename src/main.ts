@@ -61,6 +61,11 @@ let flowingShown: boolean | null = null;
 let cam: V = { x: 0, y: 0 };
 /** 누르고 있는 손가락의 화면 위치 — 화면이 움직여도 그 지점을 계속 향해요 */
 let holdAt: { x: number; y: number } | null = null;
+/** 화면 가장자리를 누르고 있으면 그쪽으로 쭉 가요 (가운데를 누르면 그 지점에 멈춰요) */
+let holdEdge = false;
+/** 앞서 보기: 실제로 움직인 방향을 천천히 따라가요 */
+let lookOff: V = { x: 0, y: 0 };
+let lastPos: V = { x: 0, y: 0 };
 let aiming = false;
 let mapOpen = false;
 let itemsShown = "";
@@ -145,6 +150,8 @@ function startLevel(i: number, quick = false) {
   closeMap();
   setRun(false);
   cam = { ...game.player.pos };
+  lookOff = { x: 0, y: 0 };
+  lastPos = { ...game.player.pos };
   resize();
 
   const newTips = lv.tips.filter((k) => !seenTips().has(k));
@@ -451,9 +458,17 @@ function stopInput() {
   holding = false;
   holdPointer = null;
   holdAt = null;
+  holdEdge = false;
   waitHeld = false;
   waitBtn.classList.remove("on");
   game?.clearDest();
+}
+
+function nearEdge(e: { clientX: number; clientY: number }): boolean {
+  const r = canvas.getBoundingClientRect();
+  const mx = r.width * 0.16;
+  const my = r.height * 0.12;
+  return e.clientX - r.left < mx || r.right - e.clientX < mx || e.clientY - r.top < my || r.bottom - e.clientY < my;
 }
 
 function toWorld(e: { clientX: number; clientY: number }) {
@@ -478,20 +493,22 @@ canvas.addEventListener("pointerdown", (e) => {
   holding = true;
   holdPointer = e.pointerId;
   holdAt = { x: e.clientX, y: e.clientY };
+  holdEdge = nearEdge(e);
   canvas.setPointerCapture(e.pointerId);
-  game.setDest({ c: Math.floor(p.x), r: Math.floor(p.y) });
+  game.setDestPoint(p);
 });
 canvas.addEventListener("pointermove", (e) => {
   if (!game || !holding || e.pointerId !== holdPointer) return;
   holdAt = { x: e.clientX, y: e.clientY };
-  const p = toWorld(e);
-  game.setDest({ c: Math.floor(p.x), r: Math.floor(p.y) });
+  holdEdge = nearEdge(e);
+  game.setDestPoint(toWorld(e));
 });
 const release = (e: PointerEvent) => {
   if (e.pointerId !== holdPointer) return;
   holding = false;
   holdPointer = null;
   holdAt = null;
+  holdEdge = false;
   game?.clearDest();
 };
 canvas.addEventListener("pointerup", release);
@@ -550,10 +567,9 @@ function frame(now: number) {
 
   if (game && !playEl.classList.contains("hidden")) {
     let flowing = false;
-    // 화면이 움직여도 손가락이 가리키는 곳을 계속 향해요 (오른쪽을 누르고 있으면 오른쪽으로 쭉)
-    if (holding && holdAt && !modalOpen && !mapOpen) {
-      const p = toWorld({ clientX: holdAt.x, clientY: holdAt.y });
-      game.setDest({ c: Math.floor(p.x), r: Math.floor(p.y) });
+    // 가장자리를 누르고 있을 때만, 화면이 움직여도 손가락 쪽으로 쭉 가요
+    if (holding && holdAt && holdEdge && !modalOpen && !mapOpen) {
+      game.setDestPoint(toWorld({ clientX: holdAt.x, clientY: holdAt.y }));
     }
     if (!modalOpen && !mapOpen && game.status === "play") {
       flowing = waitHeld || (holding && game.player.path.length > 0);
@@ -575,13 +591,23 @@ function frame(now: number) {
       clockEl.className = `clock ${flowing ? "flow" : "stop"}`;
       clockEl.textContent = flowing ? "▶ 시간 흐름" : "❚❚ 시간 멈춤";
     }
-    // 카메라: 나를 부드럽게 따라가고, 가는 쪽을 조금 더 보여 줘요
+    // 카메라: 시간이 흐를 때만 움직여요 (손을 떼면 화면도 그 자리에 멈춰요).
+    // 앞서 보기는 실제로 움직인 방향을 천천히 따라가서 모퉁이에서 휙 돌지 않아요.
     const pl = game.player;
-    const ahead = pl.path.length ? 1.4 : 0;
-    const tx = pl.pos.x + Math.cos(pl.dir) * ahead;
-    const ty = pl.pos.y + Math.sin(pl.dir) * ahead;
-    const k = 1 - Math.exp(-dt * 5);
-    cam = { x: cam.x + (tx - cam.x) * k, y: cam.y + (ty - cam.y) * k };
+    if (flowing) {
+      const mx = pl.pos.x - lastPos.x;
+      const my = pl.pos.y - lastPos.y;
+      const md = Math.hypot(mx, my);
+      if (md > 1e-4) {
+        const ka = 1 - Math.exp(-md * 0.9);
+        lookOff = { x: lookOff.x + ((mx / md) * 1.1 - lookOff.x) * ka, y: lookOff.y + ((my / md) * 1.1 - lookOff.y) * ka };
+      }
+      const tx = pl.pos.x + lookOff.x;
+      const ty = pl.pos.y + lookOff.y;
+      const k = 1 - Math.exp(-dt * 4);
+      cam = { x: cam.x + (tx - cam.x) * k, y: cam.y + (ty - cam.y) * k };
+    }
+    lastPos = { ...pl.pos };
     view = cameraView(game, cam, cssW, cssH, tileSizeFor(cssW));
     updateItems();
     render(ctx, game, view, { flowing, now, w: cssW, h: cssH, aiming });

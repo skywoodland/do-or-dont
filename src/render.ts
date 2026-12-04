@@ -333,7 +333,7 @@ function drawPlayer(ctx: CanvasRenderingContext2D, T: number, dir: number, t: nu
   ctx.restore();
 }
 
-function drawRain(ctx: CanvasRenderingContext2D, w: number, h: number, t: number) {
+function drawRain(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, ox: number, oy: number) {
   ctx.strokeStyle = "rgba(170,190,220,0.28)";
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -344,8 +344,8 @@ function drawRain(ctx: CanvasRenderingContext2D, w: number, h: number, t: number
     const sx = hash(i, 1, 9) * (w + 60);
     const sy = hash(i, 2, 9) * (h + 60);
     const sp = 0.75 + hash(i, 3, 9) * 0.5;
-    const x = (((sx + vx * sp * t) % (w + 60)) + (w + 60)) % (w + 60) - 30;
-    const y = ((sy + vy * sp * t) % (h + 60)) - 30;
+    const x = (((sx + vx * sp * t + ox) % (w + 60)) + (w + 60)) % (w + 60) - 30;
+    const y = (((sy + vy * sp * t + oy) % (h + 60)) + (h + 60)) % (h + 60) - 30;
     ctx.moveTo(x, y);
     ctx.lineTo(x - 3.5 * sp, y + 13 * sp);
   }
@@ -803,7 +803,7 @@ export function render(ctx: CanvasRenderingContext2D, game: Game, v: View, o: Re
     ctx.restore();
   }
 
-  drawRain(ctx, o.w, o.h, game.time);
+  drawRain(ctx, o.w, o.h, game.time, v.ox, v.oy);
   {
     const vg = ctx.createRadialGradient(o.w / 2, o.h / 2, Math.min(o.w, o.h) * 0.35, o.w / 2, o.h / 2, Math.max(o.w, o.h) * 0.75);
     vg.addColorStop(0, "rgba(5,7,12,0)");
